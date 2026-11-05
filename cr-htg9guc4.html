@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chart Runner · Degenz Games</title>
+<meta name="description" content="Run across the real $DEGENZ chart: pumps are hills, dumps are cliffs, red candles bite. A new course every day, scores checked on the server.">
+<meta name="theme-color" content="#06071c">
+<meta name="robots" content="noindex, nofollow"><!-- unlisted test page: not linked anywhere, kept out of search engines -->
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="$DEGENZ">
+<meta property="og:title" content="Chart Runner · run the $DEGENZ chart">
+<meta property="og:description" content="Pumps are hills, dumps are cliffs, red candles bite. New course every day.">
+
+<meta property="og:image" content="https://www.starknetdegenz.fun/og-home.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@StarknetDegenz">
+<script src="/theme.js"></script>
+<script src="/account.js" defer></script>
+<script src="/runner-sim.js"></script>
+<link rel="stylesheet" href="/site.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;700&family=DM+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/dark.css">
+<style>
+/* Chart Runner: one canvas (the run) with overlays for the start and end screens, and the day's board beside it. */
+:root { --r-bg: #06071c; --r-panel: #0e1030; --r-line: #24285a; --r-text: #eef0ff; --r-dim: #8f93c0; --r-green: #4fd27a; --r-red: #ff4b4b; --r-gold: #ffd23f; --r-cyan: #5ff0ff; }
+body { background: var(--r-bg); color: var(--r-text); font-family: "Archivo", Arial, sans-serif; margin: 0; }
+.wrap { max-width: 1140px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-left, 0px)) 56px; }
+h1 { font: 400 clamp(36px, 6vw, 64px)/0.95 "Anton", Impact, sans-serif; text-transform: uppercase; margin: 24px 0 6px; }
+h1 span { color: var(--r-cyan); }
+.sub { color: var(--r-dim); margin: 0 0 16px; max-width: 64ch; }
+.charts { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.charts button { background: var(--r-panel); color: var(--r-text); border: 1px solid var(--r-line); border-radius: 12px; padding: 9px 14px; font: 700 15px "Archivo", sans-serif; cursor: pointer; text-align: left; }
+.charts button small { display: block; font: 500 11px "Archivo", sans-serif; color: var(--r-dim); }
+.charts button[aria-selected="true"] { border-color: var(--r-cyan); box-shadow: 0 0 0 1px var(--r-cyan) inset; }
+.layout { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
+.stage { position: relative; border-radius: 18px; overflow: hidden; border: 1px solid var(--r-line); background: var(--r-bg); aspect-ratio: 16 / 9; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hud { position: absolute; top: 12px; left: 14px; right: 14px; display: flex; gap: 10px; align-items: center; pointer-events: none; font: 700 15px "DM Mono", monospace; }
+.hud b { background: rgba(6,7,28,.7); border: 1px solid var(--r-line); padding: 5px 10px; border-radius: 10px; }
+.hud button { pointer-events: auto; background: rgba(6,7,28,.7); border: 1px solid var(--r-line); color: var(--r-text); border-radius: 10px; padding: 4px 8px; font-size: 15px; cursor: pointer; }
+.hud .prog { flex: 1; height: 8px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+.hud .prog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--r-cyan), var(--r-green)); }
+.over { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, rgba(14,16,48,.88), rgba(6,7,28,.96)); padding: 16px; text-align: center; }
+.over[hidden] { display: none; }
+.over .box { display: grid; gap: 12px; justify-items: center; max-width: 440px; }
+.over h2 { margin: 0; font: 400 clamp(30px, 5vw, 46px)/1 "Anton", Impact, sans-serif; text-transform: uppercase; }
+.over p { margin: 0; color: var(--r-dim); }
+.stats { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.stats span { background: var(--r-panel); border: 1px solid var(--r-line); border-radius: 12px; padding: 8px 12px; font: 700 14px "DM Mono", monospace; }
+.stats span small { display: block; font: 500 10px "Archivo", sans-serif; color: var(--r-dim); text-transform: uppercase; letter-spacing: .08em; }
+.btn { background: var(--r-cyan); color: #03101a; border: 0; border-radius: 12px; padding: 12px 20px; font: 700 16px "Archivo", Arial, sans-serif; cursor: pointer; text-decoration: none; display: inline-flex; gap: 8px; align-items: center; }
+.btn.ghost { background: transparent; color: var(--r-text); border: 1px solid var(--r-line); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+input.name { background: var(--r-panel); border: 1px solid var(--r-line); border-radius: 10px; color: var(--r-text); padding: 10px 12px; font: 700 15px "DM Mono", monospace; text-transform: uppercase; text-align: center; width: 190px; }
+.keys { font-size: 13px; color: var(--r-dim); }
+.avatars { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 420px; }
+.avatars button { width: 58px; display: grid; justify-items: center; gap: 3px; background: none; border: 0; color: var(--r-dim); font: 700 10px "DM Mono", monospace; cursor: pointer; padding: 0; }
+.avatars img { width: 50px; height: 50px; border-radius: 50%; object-fit: cover; border: 3px solid var(--r-line); background: #fff; transition: transform .12s; }
+.avatars button:hover img { transform: scale(1.08); }
+.avatars button[aria-checked="true"] { color: var(--r-text); }
+.avatars button[aria-checked="true"] img { border-color: var(--r-cyan); box-shadow: 0 0 0 3px rgba(95,240,255,.25); }
+.side { display: grid; gap: 12px; }
+.panel { background: var(--r-panel); border: 1px solid var(--r-line); border-radius: 16px; padding: 14px; }
+.panel h3 { margin: 0 0 8px; font: 400 20px "Anton", Impact, sans-serif; text-transform: uppercase; }
+.board { display: grid; gap: 4px; }
+.board div { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; font-size: 14px; padding: 5px 6px; border-radius: 8px; }
+.board div:nth-child(odd) { background: rgba(255,255,255,.03); }
+.board .me { outline: 1px solid var(--r-cyan); }
+.board b { font: 700 14px "DM Mono", monospace; }
+.legend { display: grid; gap: 6px; font-size: 13px; color: var(--r-dim); }
+.legend span b { color: var(--r-text); }
+@media (max-width: 860px) { .layout { grid-template-columns: 1fr; } .stage { aspect-ratio: 4 / 3; } }
+</style>
+<script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); }; window.dzTrack = (name, data) => { try { window.va('event', { name, data }); } catch {} };</script>
+<script defer src="/_vercel/insights/script.js"></script>
+</head>
+<body>
+<nav class="topnav" aria-label="Main">
+  <a class="logo" href="/"><img src="/favicon-64.png" alt=""><span>$DEGENZ</span></a>
+  <div class="links"><a href="/">Home</a><a href="/#stats">Stats</a><a href="/#chart">Chart</a><a href="/bonfire">Bonfire</a><a href="/race">Race</a><a href="/portfolio">Portfolio</a><a href="https://t.me/starknet_degenz" target="_blank" rel="noopener">Telegram</a></div>
+  <a class="buy" href="https://brothereli.com/launchpad/token/0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100" target="_blank" rel="noopener">BUY $DEGENZ</a>
+</nav>
+<main class="wrap">
+  <h1>Chart <span>Runner</span></h1>
+  <div class="charts" id="charts" role="tablist" aria-label="Pick a chart"><button type="button" role="tab" data-chart="btc" aria-selected="true">₿ Bitcoin <small>1-sec candles</small></button><button type="button" role="tab" data-chart="eth" aria-selected="false">Ξ Ethereum <small>1-sec candles</small></button><button type="button" role="tab" data-chart="strk" aria-selected="false">⚡ STRK <small>1-sec candles</small></button><button type="button" role="tab" data-chart="degenz" aria-selected="false">🐺 $DEGENZ <small>last 30 days</small></button></div>
+  <p class="sub" id="courseLine">Loading today's course…</p>
+  <div class="layout">
+    <div class="stage" id="stage">
+      <canvas id="cv" aria-label="Chart Runner game"></canvas>
+      <div class="hud" id="hud" hidden><b id="hScore">0</b><b id="hLev">1x</b><b id="hCoins">🪙 0</b><span class="prog"><i id="hProg"></i></span><button type="button" id="mute" aria-label="Sound on or off">🔊</button></div>
+      <div class="over" id="startScr"><div class="box">
+        <h2>Run the chart</h2>
+        <p>Every red candle you clear adds 1x leverage, every dump 2x. Coins pay 25 × your leverage. Hit a candle and you're liquidated. Ape in.</p>
+        <div class="avatars" id="avatars" role="radiogroup" aria-label="Pick your runner"></div>
+        <a class="keys" href="/race" style="color:var(--r-cyan)">＋ Add any Starknet memecoin as a runner in Degenz Kart → Driver</a>
+        <input class="name" id="name" maxlength="14" placeholder="Your name" autocomplete="off" aria-label="Your name">
+        <button class="btn" id="go" type="button" disabled>▶ Run</button>
+        <p class="keys">Tap, Space or ↑ to jump · tap again in the air to double-jump</p>
+      </div></div>
+      <div class="over" id="endScr" hidden><div class="box">
+        <h2 id="endTitle">Rugged</h2>
+        <p id="endWhy"></p>
+        <div class="stats"><span><small>Score</small><b id="eScore">0</b></span><span><small>Leverage</small><b id="eLev">1x</b></span><span><small>Coins</small><b id="eCoins">0</b></span><span><small>Distance</small><b id="eProg">0%</b></span><span><small>Rank today</small><b id="eRank">…</b></span></div>
+        <p id="eXp"></p>
+        <div class="row"><button class="btn" id="again" type="button">↻ Run again</button><button class="btn ghost" id="share" type="button">Share on 𝕏</button></div>
+      </div></div>
+    </div>
+    <aside class="side">
+      <div class="panel"><h3>🏆 Today's board</h3><div class="board" id="board"><p class="keys">Loading…</p></div></div>
+      <div class="panel legend"><h3>The course</h3>
+        <span>📈 <b>Ground</b>: the real price chart you picked</span>
+        <span>🟥 <b>Red candles</b>: jump them (tall ones need a double jump timing)</span>
+        <span>🕳️ <b>Cliffs</b>: big dumps, jump them</span>
+        <span>⚡ <b>Green pads</b>: pumps, they boost you</span>
+        <span>⚡ <b>Leverage</b>: +1x per red candle cleared, +2x per dump, coins pay 25 × leverage (max 100x)</span>
+        <span>🔁 Your jumps are replayed on the server, so only real runs score. Sign in to earn XP and badges.</span>
+      </div>
+    </aside>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id), S = window.RunnerSim;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cv = $('cv'), g = cv.getContext('2d'), stage = $('stage');
+const COURSE_V = 9; // bump when the course format or physics change, so cached courses are not reused
+let chart = 'btc'; try { chart = ['btc', 'eth', 'strk', 'degenz'].includes(localStorage.getItem('runner.chart')) ? localStorage.getItem('runner.chart') : 'btc'; } catch {}
+let C = null, L = null, run = null, jumps = [], want = false, playing = false, acc = 0, last = 0, parts = [], lastResult = null;
+// runners: the same memecoin drivers as Degenz Kart, plus any coin you added there (kept in this browser)
+const BUILTIN = [
+  { id: 'degenz', name: 'DEGENZ', img: '/racers/degenz.png', color: 0xff7a1f }, { id: 'slay', name: 'SLAY', img: '/racers/slay.png', color: 0xf6a77b },
+  { id: 'brother', name: 'BROTHER', img: '/racers/brother.jpg', color: 0xc0463f }, { id: 'launchy', name: 'LAUNCHY', img: '/racers/launchy.jpg', color: 0x8a6cf0 },
+  { id: 'schizodio', name: 'SCHIZODIO', img: '/racers/schizodio.png', color: 0x2a8fdc }, { id: 'alf', name: 'ALF', img: '/racers/alf.png', color: 0x7cc4f7 },
+];
+let customs = []; try { customs = (JSON.parse(localStorage.getItem('kart.coins') || '[]') || []).filter(d => d && d.id && typeof d.img === 'string'); } catch {}
+const AVATARS = [...BUILTIN, ...customs];
+let avatarId = 'degenz'; try { avatarId = localStorage.getItem('runner.avatar') || JSON.parse(localStorage.getItem('kart.cfg') || '{}').driver || 'degenz'; } catch {}
+const avatar = () => AVATARS.find(a => a.id === avatarId) || BUILTIN[0];
+const avatarColor = () => '#' + ((avatar().color ?? 0xff7a1f) >>> 0).toString(16).padStart(6, '0').slice(-6);
+const wolfImg = new Image();
+function pickAvatar(id) {
+  avatarId = id; try { localStorage.setItem('runner.avatar', id); } catch {}
+  wolfImg.src = avatar().img;
+  document.querySelectorAll('#avatars [data-av]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.av === avatar().id)));
+  draw(performance.now());
+}
+try { $('name').value = (JSON.parse(localStorage.getItem('kart.cfg') || '{}').name || localStorage.getItem('runner.name') || '').toUpperCase(); } catch {}
+
+// ---------- course + board ----------
+async function load() {
+  try {
+    document.querySelectorAll('[data-chart]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.chart === chart)));
+    $('go').disabled = true; $('courseLine').textContent = "Loading today's course…";
+    C = await (await fetch('/api/runner?course=1&v=' + COURSE_V + '&chart=' + chart)).json(); if (!C.points) throw 0;
+    L = S.build(C.chart + ':' + C.day, C.points); run = null;
+    const NAME = { btc: 'Bitcoin', eth: 'Ethereum', strk: 'STRK' }, ch = C.change * 100;
+    const what = C.chart === 'degenz' ? 'the last 30 days of $DEGENZ' : `the busiest ${C.res === '1s' ? '384 seconds' : '384 minutes'} of yesterday's ${NAME[C.chart]} chart (${esc(C.window || '')}), ${C.res === '1s' ? '1-second' : '1-minute'} candles`;
+    $('courseLine').innerHTML = `Today's course (${esc(C.day)}): ${what}, <b style="color:${ch >= 0 ? 'var(--r-green)' : 'var(--r-red)'}">${ch >= 0 ? '+' : ''}${ch.toFixed(1)}%</b>. Same course for everyone until 00:00 UTC.`;
+    $('go').disabled = false; draw(0);
+  } catch { $('courseLine').textContent = "Couldn't load today's course. Try again in a minute."; }
+  board();
+}
+async function board(meName) {
+  try {
+    const j = await (await fetch('/api/runner?board=1&chart=' + chart, { cache: 'no-store' })).json();
+    $('board').innerHTML = j.top.length ? j.top.slice(0, 10).map((r, i) => `<div class="${meName && r.name === meName ? 'me' : ''}"><span>${['🥇', '🥈', '🥉'][i] || i + 1}</span><span>${esc(r.name)}</span><b>${r.score.toLocaleString()}</b></div>`).join('') : '<p class="keys">No runs yet today. Be first!</p>';
+  } catch { $('board').innerHTML = '<p class="keys">Board offline.</p>'; }
+}
+
+// ---------- drawing ----------
+function size() { const r = stage.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); cv.width = r.width * d; cv.height = r.height * d; }
+addEventListener('resize', () => { size(); draw(0); });
+// The course drawn as a trading chart: real candles (open, close, high/low wicks), a price axis with real prices
+// on the right, a time axis at the bottom, volume bars, and a live price tag that follows the runner.
+const AXIS = 74; // px reserved on the right for the price axis (at 1x; scaled by devicePixelRatio)
+const fmtPrice = p => p >= 1000 ? p.toLocaleString('en', { maximumFractionDigits: 1 }) : p >= 1 ? p.toFixed(3) : p >= 0.01 ? p.toFixed(5) : p.toPrecision(4);
+const fmtTime = ms => { const d = new Date(ms); return C.res === '1s' ? d.toISOString().slice(11, 19) : C.chart === 'degenz' ? d.toISOString().slice(5, 10) : d.toISOString().slice(11, 16); };
+// ---------- game feel: the cartoon wolf, pop-ups, combos, screen shake, sounds (all visual: the physics never sees them) ----------
+const fx = { camY: 0, pops: [], shake: 0, combo: 0, comboT: 0, flip: 0, squash: 0, cd: 0, banner: null, lastCoins: 0, lastBoost: 0, passed: new Set() };
+let muted = false; try { muted = localStorage.getItem('runner.mute') === '1'; } catch {}
+let ac = null;
+function sfx(kind, n = 0) {
+  if (muted) return;
+  try {
+    ac ||= new (window.AudioContext || window.webkitAudioContext)();
+    const t = ac.currentTime, o = ac.createOscillator(), v = ac.createGain(); o.connect(v); v.connect(ac.destination);
+    const S2 = { jump: ['square', 320, 620, 0.12, 0.05], jump2: ['square', 520, 900, 0.12, 0.05], coin: ['sine', 880 + n * 60, 1320 + n * 60, 0.09, 0.08], boost: ['sawtooth', 200, 900, 0.35, 0.05], nice: ['triangle', 660, 990, 0.15, 0.07], dead: ['sawtooth', 300, 60, 0.5, 0.08], go: ['square', 660, 660, 0.18, 0.05], tick: ['square', 440, 440, 0.1, 0.04], win: ['triangle', 520, 1040, 0.6, 0.08] }[kind];
+    o.type = S2[0]; o.frequency.setValueAtTime(S2[1], t); o.frequency.exponentialRampToValueAtTime(S2[2], t + S2[3]);
+    v.gain.setValueAtTime(S2[4], t); v.gain.exponentialRampToValueAtTime(0.0001, t + S2[3]); o.start(t); o.stop(t + S2[3] + 0.02);
+  } catch {}
+}
+const SLANG = ['LFG', 'WAGMI', 'SEND IT', 'APE IN', 'FEW', 'HODL', 'NUMBER GO UP', 'BULLISH'];
+const TICKER = ['gm anon', 'ser the chart is the map', 'few understand', 'not financial advice', 'probably nothing', 'up only', 'wen moon', 'have fun staying poor', 'buy high sell higher', 'this is the bottom (it is not)', 'stay degen', 'zoom out', 'liquidations are just discounts'];
+const pop = (text, color = '#fff', big = false) => fx.pops.push({ text, color, big, x: run.x, y: run.y + 70, life: big ? 1.3 : 0.9 });
+// the runner is built from the coin's own avatar: its logo is the head, and the body takes the avatar's colours
+// (sampled from the image when it loads): shirt with the ticker on it, arms, sneakers, and a gold chain
+const look = { main: '#ff7a1f', dark: '#a34a0e', light: '#ffd2ad', name: 'DEGENZ' };
+function sampleLook() {
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(wolfImg, 0, 0, 24, 24); const d = x.getImageData(0, 0, 24, 24).data, bins = new Map();
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g2 = d[i + 1], b = d[i + 2], a = d[i + 3]; if (a < 200) continue;
+      const mx = Math.max(r, g2, b), mn = Math.min(r, g2, b), sat = mx ? (mx - mn) / mx : 0;
+      if (mx < 40 || (mn > 225) ) continue; // skip black outlines and white backgrounds
+      const key = (r >> 5) + ',' + (g2 >> 5) + ',' + (b >> 5), e = bins.get(key) || { n: 0, r: 0, g: 0, b: 0, sat: 0 };
+      e.n++; e.r += r; e.g += g2; e.b += b; e.sat += sat; bins.set(key, e);
+    }
+    // the main colour: common and colourful wins over common and grey
+    const best = [...bins.values()].sort((p, q) => q.n * (0.35 + q.sat / q.n) - p.n * (0.35 + p.sat / p.n))[0];
+    if (best) {
+      const r = best.r / best.n, g2 = best.g / best.n, b = best.b / best.n, hex = (r, g2, b) => '#' + [r, g2, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+      look.main = hex(r, g2, b); look.dark = hex(r * 0.55, g2 * 0.55, b * 0.55); look.light = hex(r + (255 - r) * 0.55, g2 + (255 - g2) * 0.55, b + (255 - b) * 0.55);
+    } else { look.main = avatarColor(); look.dark = '#333'; look.light = '#ddd'; }
+  } catch { look.main = avatarColor(); look.dark = '#333'; look.light = '#ddd'; }
+  look.name = avatar().name;
+}
+wolfImg.addEventListener('load', () => { sampleLook(); draw(performance.now()); });
+function drawWolf(px, py, k, t, s) {
+  const run1 = s && !s.air && !s.dead, ph = t / 65, sq = fx.squash, flip = fx.flip;
+  const stretch = s?.air ? Math.min(1.18, 1 + Math.abs(s.vy) / 4000) : 1 - sq * 0.25;
+  g.save(); g.translate(px, py);
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(0, 0, 16 * k, 4 * k, 0, 0, 7); g.fill();
+  let lean = s?.air ? Math.max(-0.35, Math.min(0.35, -s.vy / 2200)) : 0.08;
+  if (flip > 0) lean -= (1 - flip) * Math.PI * 2;
+  g.scale(1.25, 1.25); // drawn a bit bigger than its hitbox, so the character reads well
+  g.translate(0, -30 * k); g.rotate(lean); g.scale(1 / Math.sqrt(stretch), stretch);
+  g.translate(0, run1 ? Math.abs(Math.sin(ph)) * -4 * k : 0);
+  if (s?.boost > 0) for (let n = 0; n < 5; n++) { g.strokeStyle = `rgba(255,${150 + n * 20},60,${0.6 - n * 0.1})`; g.lineWidth = 3 * k; g.beginPath(); const yy = (-18 + n * 8) * k; g.moveTo(-18 * k, yy); g.lineTo((-56 - ((t / 3 + n * 37) % 30)) * k, yy); g.stroke(); }
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  // legs with sneakers, swinging opposite each other
+  for (const [lx, off, back] of [[-5, 0, true], [5, Math.PI, false]]) {
+    const sw = run1 ? Math.sin(ph + off) * 10 : s?.air ? (back ? -6 : 8) : 0, lift = run1 ? Math.max(0, Math.cos(ph + off)) * 6 : s?.air ? 4 : 0;
+    const fx2 = (lx + sw) * k, fy = (30 - lift) * k;
+    g.strokeStyle = back ? look.dark : '#2b2d3a'; g.lineWidth = 7 * k; g.beginPath(); g.moveTo(lx * k, 12 * k); g.lineTo((lx + sw * 0.5) * k, 21 * k); g.lineTo(fx2, fy); g.stroke();
+    g.fillStyle = '#f4f4f8'; g.beginPath(); g.ellipse(fx2 + 3 * k, fy + 2 * k, 7 * k, 4 * k, 0, 0, 7); g.fill();
+    g.fillStyle = look.main; g.fillRect(fx2 - 2 * k, fy, 8 * k, 1.8 * k);
+  }
+  // back arm
+  const arm = (side, col) => { const sw = run1 ? Math.sin(ph + (side ? 0 : Math.PI)) * 0.9 : s?.air ? -1.6 : 0.3; g.save(); g.translate(side ? -4 * k : 4 * k, -6 * k); g.rotate(sw); g.strokeStyle = col; g.lineWidth = 6 * k; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 15 * k); g.stroke(); g.fillStyle = look.light; g.beginPath(); g.arc(0, 16 * k, 3.6 * k, 0, 7); g.fill(); g.restore(); };
+  arm(true, look.dark);
+  // torso: a shirt in the coin's colour with its ticker on the chest, and a gold chain
+  g.fillStyle = look.main; g.strokeStyle = '#15111c'; g.lineWidth = 2.5 * k;
+  g.beginPath(); g.roundRect(-13 * k, -12 * k, 26 * k, 26 * k, 8 * k); g.fill(); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(-11 * k, -10 * k, 6 * k, 20 * k);
+  g.font = `900 ${Math.min(8, 40 / Math.max(3, look.name.length)) * k}px Anton, Impact, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 2 * k;
+  const tick = '$' + look.name.slice(0, 8); g.strokeText(tick, 0, 9 * k); g.fillText(tick, 0, 9 * k);
+  g.strokeStyle = '#ffd23f'; g.lineWidth = 2 * k; g.beginPath(); g.arc(0, -11 * k, 8 * k, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+  g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(0, -2 * k, 3 * k, 0, 7); g.fill(); g.fillStyle = '#a36a00'; g.font = `900 ${4.5 * k}px Archivo, sans-serif`; g.fillText('$', 0, -0.4 * k);
+  arm(false, look.main);
+  // head: the coin's avatar, big
+  const hy = -30 * k, hr = 19 * k;
+  g.save(); g.beginPath(); g.arc(2 * k, hy, hr, 0, 7); g.fillStyle = '#fff'; g.fill(); g.clip();
+  if (wolfImg.complete && wolfImg.naturalWidth) g.drawImage(wolfImg, 2 * k - hr, hy - hr, hr * 2, hr * 2); g.restore();
+  g.lineWidth = 3 * k; g.strokeStyle = s?.boost > 0 ? '#ffd23f' : '#15111c'; g.beginPath(); g.arc(2 * k, hy, hr, 0, 7); g.stroke();
+  // laser eyes while pumping
+  if (s?.boost > 0) for (const ey of [-4, 4]) { g.strokeStyle = 'rgba(255,40,40,.9)'; g.lineWidth = 3 * k; g.shadowColor = '#ff2b2b'; g.shadowBlur = 12 * k; g.beginPath(); g.moveTo(10 * k, hy + ey * k - 3 * k); g.lineTo(140 * k, hy + ey * k - 10 * k); g.stroke(); g.shadowBlur = 0; }
+  if (s?.dead) { g.font = `900 ${15 * k}px Archivo, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText('x_x', 2 * k, hy - hr - 6 * k); }
+  g.restore();
+}
+function drawPops(k, sx, sy, t) {
+  for (const p of fx.pops) {
+    p.life -= 1 / 60; p.y += 1.2; const a = Math.max(0, Math.min(1, p.life * 2));
+    g.globalAlpha = a; g.font = `900 ${(p.big ? 30 : 18) * k}px Anton, Impact, sans-serif`; g.textAlign = 'center';
+    g.lineWidth = 5 * k; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeText(p.text, sx(p.x), sy(p.y)); g.fillStyle = p.color; g.fillText(p.text, sx(p.x), sy(p.y));
+  }
+  g.globalAlpha = 1; fx.pops = fx.pops.filter(p => p.life > 0);
+}
+// what happened this step, for sounds and pop-ups
+function events(prev) {
+  const s = run;
+  if (s.coins > fx.lastCoins) { fx.combo++; fx.comboT = 1.3; sfx('coin', Math.min(fx.combo, 12)); pop('+' + (25 * s.lev).toLocaleString(), '#ffd23f'); if (fx.combo % 5 === 0) { pop(`x${fx.combo} COMBO · ${SLANG[(fx.combo / 5) % SLANG.length | 0]}`, '#ffd23f', true); fx.shake = 4; } }
+  if (s.lev > fx.lastLev) { if (s.lev % 10 === 0 || s.lev - fx.lastLev >= 2) { pop(`${s.lev}x LEVERAGE ${s.lev >= 50 ? '🔥🔥' : s.lev >= 20 ? '🔥' : ''}`, s.lev >= 20 ? '#ff4fd8' : '#5ff0ff', true); fx.shake = 5; sfx('nice'); } fx.lastLev = s.lev; }
+  fx.lastCoins = s.coins;
+  if (s.boost > 0 && !(fx.lastBoost > 0)) { pop('PUMP! LASER EYES ⚡', '#26a69a', true); sfx('boost'); fx.shake = 5; }
+  fx.lastBoost = s.boost;
+  if (prev.air && !s.air) { fx.squash = 1; for (let n = 0; n < 6; n++) parts.push({ x: s.x, y: s.y, vx: (Math.random() - 0.5) * 3, vy: -Math.random() * 1.5, life: 0.35, c: '#c9cbd8' }); }
+  // cleared a red candle in the air with little room to spare
+  for (let i = 0; i < L.spikes.length; i++) { const p = L.spikes[i]; if (fx.passed.has(i) || s.x < p.x + p.w + 12) continue; fx.passed.add(i); if (s.air) { const gap = s.y - (S.groundAt(L, p.x + p.w / 2) + p.h); if (gap < 28) { pop('NICE!', '#5ff0ff'); sfx('nice'); fx.shake = 3; } } }
+}
+function draw(t) {
+  if (!L) return;
+  const dpr = cv.width / stage.getBoundingClientRect().width || 1, W = cv.width, Hc = cv.height, ax = AXIS * dpr, PW = W - ax;
+  const k = Hc / (S.H + 90), kx = k, camX = (run ? run.x : 40) - PW / kx * 0.28; // true proportions: jumps look like jumps
+  // the camera eases up and down with the runner instead of sitting still
+  const wantY = run ? Math.max(-20, Math.min(110, run.y - 150)) : 0; fx.camY += (wantY - fx.camY) * 0.08;
+  const sx = x => (x - camX) * kx, sy = y => Hc - (y + 30 - fx.camY) * k;
+  // background and grid, like a trading terminal
+  g.setTransform(1, 0, 0, 1, (Math.random() - 0.5) * fx.shake * dpr, (Math.random() - 0.5) * fx.shake * dpr); // screen shake
+  g.fillStyle = '#0b0e1a'; g.fillRect(-20, -20, W + 40, Hc + 40);
+  g.strokeStyle = 'rgba(140,150,200,.08)'; g.lineWidth = 1;
+  const gridY = []; for (let y = 60; y < S.H + 40; y += 55) gridY.push(y);
+  for (const y of gridY) { g.beginPath(); g.moveTo(0, sy(y)); g.lineTo(PW, sy(y)); g.stroke(); }
+  const i0 = Math.max(0, Math.floor(camX / L.seg) - 1), i1 = Math.min(L.y.length - 1, Math.ceil((camX + PW / kx) / L.seg) + 1);
+  const every = Math.max(1, Math.round(1920 / L.seg)); // a grid line / time label about every 1,920 course units
+  for (let i = i0 - (i0 % every); i < i1; i += every) { const x = sx(i * L.seg); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, Hc - 18 * dpr); g.stroke(); }
+  // volume bars along the bottom
+  const vmax = Math.max(...(C.vol || [1]), 1e-12);
+  for (let i = i0; i < i1 && C.vol; i++) {
+    const up = C.points[i + 1] >= C.points[i], v = (C.vol[i] || 0) / vmax, x = sx(i * L.seg + L.seg * 0.2), w = L.seg * 0.6 * kx;
+    g.fillStyle = up ? 'rgba(38,166,154,.28)' : 'rgba(239,83,80,.28)'; g.fillRect(x, Hc - 18 * dpr - v * 44 * dpr, w, v * 44 * dpr);
+  }
+  // candles: body from this step's open to the next step's open (its close), wick from low to high
+  for (let i = i0; i < i1; i++) {
+    const o = C.points[i], c = C.points[i + 1], up = c >= o, col = up ? '#26a69a' : '#ef5350';
+    const hi = Math.max(C.hi?.[i] ?? o, o, c), lo = Math.min(C.lo?.[i] ?? o, o, c);
+    const xm = sx(i * L.seg + L.seg / 2), bw = L.seg * 0.62 * kx;
+    g.strokeStyle = col; g.globalAlpha = 0.5; g.lineWidth = Math.max(1, 2 * k);
+    g.beginPath(); g.moveTo(xm, sy(L.toY(hi, i))); g.lineTo(xm, sy(L.toY(lo, i))); g.stroke(); g.globalAlpha = 1;
+    const top = sy(L.toY(Math.max(o, c), i)), bot = sy(L.toY(Math.min(o, c), i));
+    g.fillStyle = col; g.globalAlpha = 0.42; g.fillRect(xm - bw / 2, top, bw, Math.max(2 * k, bot - top)); g.globalAlpha = 1; // the chart sits in the background
+  }
+  // the price line you run on, with a faint area under it
+  g.beginPath(); for (let i = i0; i <= i1 && i < L.y.length; i++) { const x = sx(i * L.seg), y = sy(L.y[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+  const area = new Path2D(); area.moveTo(sx(i0 * L.seg), Hc); for (let i = i0; i <= i1 && i < L.y.length; i++) area.lineTo(sx(i * L.seg), sy(L.y[i])); area.lineTo(sx(Math.min(i1, L.y.length - 1) * L.seg), Hc);
+  const ag = g.createLinearGradient(0, 0, 0, Hc); ag.addColorStop(0, 'rgba(41,98,255,.18)'); ag.addColorStop(1, 'rgba(41,98,255,0)'); g.fillStyle = ag; g.fill(area);
+  g.strokeStyle = '#4c8dff'; g.lineWidth = 3 * k; g.lineJoin = 'round'; g.stroke();
+  // dumps: a long red candle dropping into the void, where the line breaks
+  for (const c of L.gaps) {
+    const a = sx(c.x), w = c.w * kx; if (a > PW || a + w < 0) continue;
+    g.fillStyle = '#0b0e1a'; g.fillRect(a, 0, w, Hc - 18 * dpr);
+    const top = sy(S.groundAt(L, c.x - 4)); g.fillStyle = 'rgba(239,83,80,.9)'; g.fillRect(a + w * 0.3, top, w * 0.4, Hc - 18 * dpr - top);
+    g.fillStyle = '#ef5350'; g.font = `700 ${12 * k}px DM Mono, monospace`; g.textAlign = 'center'; g.fillText('DUMP', a + w / 2, top - 8 * k);
+  }
+  // boost pads: green arrows on the line
+  for (const p of L.pads) { const a = sx(p.x), y = sy(S.groundAt(L, p.x + p.w / 2)); if (a > PW || a + p.w * kx < 0) continue; g.fillStyle = '#26a69a'; for (let n = 0; n < 3; n++) { g.beginPath(); g.moveTo(a + n * 22 * k, y - 4 * k); g.lineTo(a + (n * 22 + 14) * k, y - 10 * k); g.lineTo(a + n * 22 * k, y - 16 * k); g.fill(); } }
+  // red candles: the obstacles. A plain red candle body with its wick, standing on the price line
+  for (const p of L.spikes) {
+    const base = sy(S.groundAt(L, p.x + p.w / 2)), a = sx(p.x), w = Math.max(p.w * kx, 7 * k); if (a > PW || a + w < 0) continue;
+    const top = base - p.h * k, mid = a + w / 2;
+    g.strokeStyle = '#ff8a87'; g.lineWidth = Math.max(1.5, 2 * k); g.beginPath(); g.moveTo(mid, top - 10 * k); g.lineTo(mid, base + 4 * k); g.stroke();
+    g.shadowColor = '#ff3b3b'; g.shadowBlur = 14 * k; g.fillStyle = '#ff3b3b'; g.fillRect(a, top, w, p.h * k); g.shadowBlur = 0; // obstacles glow, chart candles don't
+    g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(a, top, w * 0.3, p.h * k);
+    g.strokeStyle = '#fff'; g.lineWidth = 2 * k; g.strokeRect(a, top, w, p.h * k);
+  }
+  for (let i = 0; i < L.coins.length; i++) {
+    if (run?.got.has(i)) continue; const c = L.coins[i], x = sx(c.x); if (x < -20 || x > PW + 20) continue;
+    const y = sy(S.groundAt(L, c.x) + c.dy) + Math.sin(t / 300 + i) * 3 * k, r = 9 * k;
+    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.fillStyle = '#a36a00'; g.font = `800 ${11 * k}px Archivo, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('$', x, y + 0.5); g.textBaseline = 'alphabetic';
+  }
+  { const x = sx(L.len - 20); if (x < PW) for (let r = 0; r < 12; r++) for (let c = 0; c < 2; c++) { g.fillStyle = (r + c) % 2 ? '#fff' : '#15111c'; g.fillRect(x + c * 8 * k, r * 8 * k + sy(S.groundAt(L, L.len - 20)) - 96 * k, 8 * k, 8 * k); } }
+  // particles
+  parts = parts.filter(p => (p.life -= 1 / 60) > 0);
+  for (const p of parts) { p.x += p.vx; p.y += p.vy; p.vy += 0.15; g.globalAlpha = Math.max(0, p.life); g.fillStyle = p.c; g.fillRect(sx(p.x), sy(p.y), 4 * k, 4 * k); } g.globalAlpha = 1;
+  // a degen ticker scrolling across the top
+  { g.font = `600 ${11 * dpr}px DM Mono, monospace`; g.textAlign = 'left'; g.fillStyle = 'rgba(138,145,180,.55)'; const line = TICKER.join('   ·   ') + '   ·   ', w = g.measureText(line).width, off = (t / 18) % w; for (let x = -off; x < PW; x += w) g.fillText(line, x, 52 * dpr); }
+  // the runner, pop-ups, and the warnings/banners on top
+  drawWolf(sx(run ? run.x : 40), sy(run ? run.y : S.groundAt(L, 40)), k, t, run);
+  drawPops(k, sx, sy, t);
+  const px = sx(run ? run.x : 40);
+  if (run && !run.dead) { const g1 = L.gaps.find(c => c.x > run.x && c.x - run.x < 700); if (g1 && Math.floor(t / 180) % 2) { g.font = `900 ${22 * k}px Anton, Impact, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#ef5350'; g.fillText('⚠ DUMP AHEAD', PW / 2, 70 * dpr); } }
+  if (fx.cd > 0 || fx.banner) {
+    const txt = fx.cd > 0 ? String(Math.ceil(fx.cd)) : fx.banner.text, a = fx.cd > 0 ? 1 : Math.min(1, fx.banner.life * 2), sz = (fx.cd > 0 ? 1 + (fx.cd % 1) * 0.5 : 1.2) * 70 * k;
+    g.globalAlpha = a; g.font = `900 ${sz}px Anton, Impact, sans-serif`; g.textAlign = 'center'; g.lineWidth = 8 * k; g.strokeStyle = '#15111c'; g.strokeText(txt, PW / 2, Hc * 0.42); g.fillStyle = fx.cd > 0 ? '#fff6e3' : '#ffd23f'; g.fillText(txt, PW / 2, Hc * 0.42); g.globalAlpha = 1;
+    if (fx.banner && (fx.banner.life -= 1 / 60) <= 0) fx.banner = null;
+  }
+  // time axis
+  g.fillStyle = '#0b0e1a'; g.fillRect(0, Hc - 18 * dpr, W, 18 * dpr); g.strokeStyle = 'rgba(140,150,200,.25)'; g.beginPath(); g.moveTo(0, Hc - 18 * dpr); g.lineTo(W, Hc - 18 * dpr); g.stroke();
+  g.fillStyle = '#8a91b4'; g.font = `500 ${10 * dpr}px DM Mono, monospace`; g.textAlign = 'center';
+  if (C.t0 != null) for (let i = i0 - (i0 % every); i < i1; i += every) { const x = sx(i * L.seg); if (x > 20 && x < PW - 20) g.fillText(fmtTime(C.t0 + i * C.dt), x, Hc - 5 * dpr); }
+  // price axis on the right
+  g.fillStyle = '#0e1222'; g.fillRect(PW, 0, ax, Hc - 18 * dpr); g.strokeStyle = 'rgba(140,150,200,.25)'; g.beginPath(); g.moveTo(PW, 0); g.lineTo(PW, Hc - 18 * dpr); g.stroke();
+  g.fillStyle = '#8a91b4'; g.textAlign = 'left';
+  for (const y of gridY) { const Y = sy(y); if (Y > 12 * dpr && Y < Hc - 26 * dpr) g.fillText(fmtPrice(L.fromY(y, (camX + PW / kx * 0.5) / L.seg)), PW + 6 * dpr, Y + 3 * dpr); } // prices at the middle of the screen
+  // live price tag at the runner's position, with a dashed line across
+  const here = run ? run.x : 40, idx = Math.min(C.points.length - 2, Math.max(0, Math.floor(here / L.seg))), price = L.fromY(S.groundAt(L, here), here / L.seg), Y = sy(S.groundAt(L, here));
+  const tagCol = C.points[idx + 1] >= C.points[idx] ? '#26a69a' : '#ef5350';
+  g.setLineDash([4 * dpr, 4 * dpr]); g.strokeStyle = tagCol; g.lineWidth = 1; g.beginPath(); g.moveTo(px, Y); g.lineTo(PW, Y); g.stroke(); g.setLineDash([]);
+  g.fillStyle = tagCol; g.fillRect(PW, Y - 9 * dpr, ax, 18 * dpr); g.fillStyle = '#fff'; g.font = `700 ${10.5 * dpr}px DM Mono, monospace`; g.fillText(fmtPrice(price), PW + 6 * dpr, Y + 4 * dpr);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+// ---------- the loop: fixed 60 steps a second, exactly like the server's replay ----------
+function frame(now) {
+  if (!playing) return;
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  // 3-2-1-GO before the run starts (no physics steps until GO, so replays are unaffected)
+  if (fx.cd > 0) {
+    const before = Math.ceil(fx.cd); fx.cd -= dt; const after = Math.ceil(fx.cd);
+    if (after !== before) { if (after > 0) sfx('tick'); else { sfx('go'); fx.banner = { text: 'GM. APE IN!', life: 0.9 }; } }
+    draw(now); requestAnimationFrame(frame); return;
+  }
+  acc += dt;
+  while (acc >= S.STEP && playing) {
+    acc -= S.STEP;
+    const prev = { air: run.air, jumps: run.jumps, vy: run.vy }, j = want; want = false;
+    S.step(run, j);
+    if (j) jumps.push(run.f); // every press is recorded: the server replays presses (jumps can fire a moment later, from the buffer)
+    if (run.vy > prev.vy + 200) { if (run.jumps === 2) { fx.flip = 1; sfx('jump2'); } else sfx('jump'); for (let n = 0; n < 6; n++) parts.push({ x: run.x, y: run.y, vx: (Math.random() - 0.5) * 3, vy: -Math.random() * 2, life: 0.5, c: '#5ff0ff' }); }
+    events(prev);
+    if (run.boost > 0 && Math.random() < 0.6) parts.push({ x: run.x - 20, y: run.y + 10 + Math.random() * 20, vx: -1.5, vy: -0.4, life: 0.4, c: Math.random() < 0.5 ? '#ff7a1f' : '#ffd23f' });
+    if (run.dead || run.done) {
+      playing = false; fx.shake = run.dead ? 12 : 6; sfx(run.dead ? 'dead' : 'win');
+      for (let n = 0; n < 24; n++) parts.push({ x: run.x, y: run.y + 20, vx: (Math.random() - 0.5) * 6, vy: -Math.random() * 4, life: 0.9, c: run.dead ? '#ef5350' : ['#ffd23f', '#26a69a', '#5ff0ff', '#ff7a1f'][n % 4] });
+      draw(now); setTimeout(finish, run.dead ? 650 : 350); return;
+    }
+  }
+  if ((fx.comboT -= dt) <= 0) fx.combo = 0;
+  fx.flip = Math.max(0, fx.flip - dt * 2.4); fx.squash = Math.max(0, fx.squash - dt * 6); fx.shake *= Math.pow(0.02, dt);
+  $('hLev').textContent = run.lev + 'x'; $('hLev').style.color = run.lev >= 50 ? '#ff4fd8' : run.lev >= 20 ? '#ffd23f' : run.lev >= 5 ? '#5ff0ff' : ''; $('hScore').textContent = S.score(run).toLocaleString(); $('hCoins').textContent = '🪙 ' + run.coins + (fx.combo >= 3 ? ` · x${fx.combo}` : ''); $('hProg').style.width = Math.min(100, run.x / L.len * 100) + '%';
+  draw(now);
+  if (playing) requestAnimationFrame(frame);
+}
+function begin() {
+  if (!L) return;
+  const nm = $('name').value.trim().toUpperCase(); try { localStorage.setItem('runner.name', nm); } catch {}
+  run = S.start(L); jumps = []; want = false; acc = 0; last = performance.now(); parts = [];
+  Object.assign(fx, { pops: [], shake: 0, combo: 0, comboT: 0, flip: 0, squash: 0, cd: 3, banner: null, lastCoins: 0, lastBoost: 0, lastLev: 1, passed: new Set() });
+  $('startScr').hidden = $('endScr').hidden = true; $('hud').hidden = false; playing = true; sfx('tick');
+  window.dzTrack?.('Runner start', { chart: C.chart });
+  requestAnimationFrame(frame);
+}
+async function finish() {
+  $('hud').hidden = true;
+  $('endTitle').textContent = run.done ? 'WAGMI 🚀' : 'NGMI 💀';
+  $('endWhy').textContent = run.done ? `Made it to the close at ${run.lev}x leverage. Few understand.` : `${run.why === 'Fell into a dump' ? 'Rugged by a dump' : 'Liquidated by a red candle'} at ${run.lev}x leverage, ${Math.round(run.x / L.len * 100)}% in.`;
+  $('eScore').textContent = S.score(run).toLocaleString(); $('eLev').textContent = run.lev + 'x'; $('eCoins').textContent = run.coins; $('eProg').textContent = Math.round(Math.min(1, run.x / L.len) * 100) + '%'; $('eRank').textContent = '…'; $('eXp').textContent = '';
+  $('endScr').hidden = false;
+  const name = $('name').value.trim().toUpperCase() || 'WOLF';
+  try {
+    const r = await fetch('/api/runner', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ run: { chart: C.chart, day: C.day, name, jumps } }) }), j = await r.json();
+    if (!r.ok) { $('eRank').textContent = '—'; $('eXp').textContent = j.error || ''; return; }
+    lastResult = j; $('eScore').textContent = j.score.toLocaleString(); $('eRank').textContent = '#' + j.rank;
+    $('eXp').innerHTML = j.xp ? (j.xp.gain ? `🎁 +${j.xp.gain} XP` : 'No extra XP: beat your best run today for more.') + (j.xp.fresh?.length ? ' · 🏅 new badge!' : '') : '<a href="#" id="signXp" style="color:var(--r-cyan)">Sign in</a> to earn XP and badges for your runs.';
+    $('signXp')?.addEventListener('click', e => { e.preventDefault(); window.DegenzAccount?.signIn(); });
+    if (j.xp?.fresh?.length) window.DegenzAccount?.reloadRewards();
+    window.dzTrack?.('Runner finish', { done: j.done ? 'yes' : 'no', rank: j.rank });
+    board(name);
+  } catch { $('eRank').textContent = '—'; }
+}
+function jump(e) { if (!playing) return; e?.preventDefault?.(); want = true; }
+stage.addEventListener('pointerdown', e => { if (playing) jump(e); });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.key !== 'Enter') return;
+  if ([' ', 'ArrowUp', 'w', 'W'].includes(e.key)) { if (playing) jump(e); else if (!$('startScr').hidden || !$('endScr').hidden) { e.preventDefault(); begin(); } }
+  if (e.key === 'Enter' && !playing) begin();
+});
+$('mute').textContent = muted ? '🔇' : '🔊';
+$('mute').addEventListener('pointerdown', e => { e.stopPropagation(); muted = !muted; $('mute').textContent = muted ? '🔇' : '🔊'; try { localStorage.setItem('runner.mute', muted ? '1' : '0'); } catch {} });
+$('go').addEventListener('click', begin); $('again').addEventListener('click', begin);
+$('charts').addEventListener('click', e => { const b = e.target.closest('[data-chart]'); if (!b || playing || b.dataset.chart === chart) return; chart = b.dataset.chart; try { localStorage.setItem('runner.chart', chart); } catch {} $('endScr').hidden = true; $('startScr').hidden = false; load(); });
+$('share').addEventListener('click', () => {
+  const s = lastResult?.score ?? S.score(run), what = { btc: 'the Bitcoin chart', eth: 'the Ethereum chart', strk: 'the STRK chart' }[C?.chart] || 'the $DEGENZ chart', text = run?.done ? `🚀 WAGMI: ran ${what} at ${run.lev}x leverage in Chart Runner: ${s.toLocaleString()} points${lastResult ? ` (#${lastResult.rank} today)` : ''} 🐺` : `💀 NGMI: liquidated at ${run.lev}x leverage, ${Math.round(run.x / L.len * 100)}% into ${what}. ${s.toLocaleString()} points. Can you run ${what}? 🐺`;
+  window.open(`https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(location.origin + location.pathname)}`, '_blank', 'noopener');
+});
+$('avatars').innerHTML = AVATARS.map(a => `<button type="button" role="radio" data-av="${esc(a.id)}" aria-checked="false" title="${esc(a.name)}"><img src="${esc(a.img)}" alt=""><span>${esc(a.name)}</span></button>`).join('');
+$('avatars').addEventListener('click', e => { const b = e.target.closest('[data-av]'); if (b) pickAvatar(b.dataset.av); });
+pickAvatar(avatar().id);
+size(); load();
+window.__runner = { get run() { return run; }, get L() { return L; }, get jumps() { return jumps; }, get fx() { return fx; }, begin, jump: () => { want = true; }, frame: ms => frame(ms) }; // test hook
+</script>
+</body>
+</html>

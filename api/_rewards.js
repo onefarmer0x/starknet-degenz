@@ -74,6 +74,10 @@ const BADGES = [
   { id: 'kart20', cat: 'race', icon: '🏆', name: 'Max Level', rarity: 'gold', desc: 'Reach kart level 20', test: c => (c.rec.kart?.level || 0) >= 20 },
   { id: 'watcher', cat: 'portfolio', icon: '💼', name: 'Watcher', rarity: 'common', desc: 'Track 3 wallets in your portfolio', test: c => (c.state?.wallets?.length || 0) >= 3 },
   { id: 'bundler', cat: 'portfolio', icon: '📦', name: 'Bundler', rarity: 'common', desc: 'Make a portfolio bundle', test: c => (c.state?.bundles?.length || 0) >= 1 },
+  // Chart Runner (scores are replayed on the server, see api/runner.js). art: borrows an existing medallion for now
+  { id: 'runner', cat: 'games', art: 'inferno', icon: '🏄', name: 'Chart Surfer', rarity: 'silver', desc: 'Reach the end of a Chart Runner course', test: c => !!c.rec.runner?.finished },
+  { id: 'coins50', cat: 'games', art: 'pup', icon: '🪙', name: 'Coin Hoarder', rarity: 'common', desc: 'Grab 50 coins in one Chart Runner run', test: c => (c.rec.runner?.coinsBest || 0) >= 50 },
+  { id: 'runner3', cat: 'games', art: 'kart20', icon: '🥇', name: 'Podium Runner', rarity: 'gold', desc: 'Place top 3 on a daily Chart Runner board', test: c => !!c.rec.runner?.podium },
 ];
 
 // ---- on-chain checks (raw JSON-RPC, tried against each configured node) ----
@@ -133,9 +137,10 @@ function view(addr, rec, state) {
     address: addr, xp: rec.xp, level: L, levelXp: xpFor(L), nextXp: xpFor(L + 1), streak: s, best: rec.best, claims: rec.claims,
     canClaim: rec.last < d, nextClaimAt: (d + 1) * DAY_MS, freezeLeft: rec.freezeWeek !== weekOf(d), nft: nftInfo(),
     nextGain: rec.last < d ? claimXp((rec.last >= d - 1 || (rec.last === d - 2 && rec.freezeWeek !== weekOf(d)) ? rec.streak : 0) + 1) : 0,
-    badges: BADGES.map(({ test, ...b }) => {
+    // Chart Runner (games) badges stay out of sight until someone has earned one: the game is still unlisted
+    badges: BADGES.filter(b => b.cat !== 'games' || rec.badges[b.id]).map(({ test, ...b }) => {
       let p = null; try { p = PROGRESS[b.id]?.({ rec, chain: rec.chain, state }) || null; } catch {}
-      return { ...b, img: '/badges/' + b.id + '.webp', at: rec.badges[b.id] || null, progress: p && [Math.round(p[0] * 100) / 100, Math.round(p[1]), p[2]], trail: TRAIL[b.id] || null }; // medallions made from the Telegram wolf stickers
+      return { ...b, img: '/badges/' + (b.art || b.id) + '.webp', at: rec.badges[b.id] || null, progress: p && [Math.round(p[0] * 100) / 100, Math.round(p[1]), p[2]], trail: TRAIL[b.id] || null }; // medallions made from the Telegram wolf stickers
     }),
   };
 }
@@ -160,6 +165,16 @@ async function me(kv, addr, state) {
   return { fresh, view: view(addr, rec, state) };
 }
 // kart stats from the game (self-reported, so they only ever unlock cosmetic badges); numbers only go up
+// Chart Runner: XP for your best run of the day (up to 60: 40 for distance, 20 for finishing), paid as you improve
+async function runner(kv, addr, day, out, rank) {
+  const rec = await load(kv, addr), r = rec.runner && rec.runner.day === day ? rec.runner : { ...(rec.runner || {}), day, paid: 0 };
+  const worth = Math.min(60, Math.round(out.progress * 40) + (out.done ? 20 : 0)), gain = Math.max(0, worth - (r.paid || 0));
+  r.paid = Math.max(r.paid || 0, worth); r.finished = r.finished || out.done; r.podium = r.podium || (rank <= 3 && out.done); r.coinsBest = Math.max(r.coinsBest || 0, out.coins);
+  rec.runner = r; rec.xp += gain;
+  const fresh = await refreshBadges(addr, rec, null, false);
+  await save(kv, addr, rec);
+  return { gain, fresh };
+}
 async function kart(kv, addr, k, state) {
   const rec = await load(kv, addr), o = rec.kart || {};
   const n = (v, max) => Math.max(0, Math.min(max, Math.floor(+v || 0)));
@@ -188,4 +203,4 @@ async function voucher(kv, addr, id) {
 }
 const nftInfo = () => { const c = nftCfg(); return c ? { contract: c.contract, network: c.network, rpc: c.rpc } : null; };
 
-module.exports = { shareLink, readShare, claim, me, kart, profile, voucher, nftInfo, voucherHash, shortStr, BADGES };
+module.exports = { runner, shareLink, readShare, claim, me, kart, profile, voucher, nftInfo, voucherHash, shortStr, BADGES };
