@@ -193,6 +193,24 @@ function sfx(kind, n = 0) {
     v.gain.setValueAtTime(S2[4], t); v.gain.exponentialRampToValueAtTime(0.0001, t + S2[3]); o.start(t); o.stop(t + S2[3] + 0.02);
   } catch {}
 }
+// retro synthwave soundtrack (Web Audio, no files): driving saw bass, arpeggio, pad, kick, snare, hats
+const music = { on: false, timer: 0, step: 0, next: 0, out: null,
+  start() { if (muted || this.on) return; try { ac ||= new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); } catch { return; }
+    this.on = true; this.step = 0; this.next = ac.currentTime + 0.05; this.out = ac.createGain(); this.out.gain.value = 0.55; this.out.connect(ac.destination);
+    this.timer = setInterval(() => this.tick(), 25); },
+  stop() { if (!this.on) return; this.on = false; clearInterval(this.timer); const o = this.out; try { o.gain.setTargetAtTime(0, ac.currentTime, 0.15); setTimeout(() => o.disconnect(), 800); } catch {} },
+  note(type, f, t, d, vol, cut) { const o = ac.createOscillator(), v = ac.createGain(), fl = ac.createBiquadFilter(); o.type = type; o.frequency.value = f; fl.type = 'lowpass'; fl.frequency.setValueAtTime(cut, t); fl.frequency.exponentialRampToValueAtTime(Math.max(200, cut / 4), t + d);
+    v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(fl); fl.connect(v); v.connect(this.out); o.start(t); o.stop(t + d + 0.05); },
+  noise(t, d, vol, hp) { const b = ac.createBuffer(1, ac.sampleRate * d, ac.sampleRate), x = b.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = Math.random() * 2 - 1; const s = ac.createBufferSource(), f = ac.createBiquadFilter(), v = ac.createGain(); s.buffer = b; f.type = 'highpass'; f.frequency.value = hp; v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.0001, t + d); s.connect(f); f.connect(v); v.connect(this.out); s.start(t); },
+  tick() { const sp = 60 / 128 / 4; // 128 bpm, 16th notes
+    while (this.next < ac.currentTime + 0.12) { const t = this.next, i = this.step % 16, bar = (this.step >> 4) % 4, root = [45, 41, 48, 43][bar], hz = m => 440 * 2 ** ((m - 69) / 12);
+      this.note('sawtooth', hz(root - 12 + (i % 2 ? 12 : 0)), t, sp * 0.9, 0.16, 1400); // octave-pumping bass
+      const arp = [0, 7, 12, 15, 12, 7, 3, 7][i % 8]; this.note('square', hz(root + 12 + arp), t, sp * 0.8, 0.045, 3200);
+      if (i === 0) { for (const m of [0, 3, 7]) this.note('sawtooth', hz(root + 24 + m), t, sp * 16, 0.025, 1800); } // pad chord per bar
+      if (i % 4 === 0) { const o = ac.createOscillator(), v = ac.createGain(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.15); v.gain.setValueAtTime(0.5, t); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); o.connect(v); v.connect(this.out); o.start(t); o.stop(t + 0.22); }
+      if (i === 4 || i === 12) this.noise(t, 0.18, 0.18, 1500);
+      if (i % 2 === 1) this.noise(t, 0.04, 0.06, 7000);
+      this.next += sp; this.step++; } } };
 const SLANG = ['LFG', 'WAGMI', 'SEND IT', 'APE IN', 'FEW', 'HODL', 'NUMBER GO UP', 'BULLISH'];
 const TICKER = ['gm anon', 'ser the chart is the map', 'few understand', 'not financial advice', 'probably nothing', 'up only', 'wen moon', 'have fun staying poor', 'buy high sell higher', 'this is the bottom (it is not)', 'stay degen', 'zoom out', 'liquidations are just discounts'];
 const pop = (text, color = '#fff', big = false) => fx.pops.push({ text, color, big, x: run.x, y: run.y + 70, life: big ? 1.3 : 0.9 });
@@ -308,11 +326,14 @@ function draw(t) {
   for (let i = i0; i < i1; i++) {
     const o = C.points[i], c = C.points[i + 1], up = c >= o, col = up ? '#26a69a' : '#ef5350';
     const hi = Math.max(C.hi?.[i] ?? o, o, c), lo = Math.min(C.lo?.[i] ?? o, o, c);
-    const xm = sx(i * L.seg + L.seg / 2), bw = L.seg * 0.62 * kx;
-    g.strokeStyle = col; g.globalAlpha = 0.5; g.lineWidth = Math.max(1, 2 * k);
+    const xm = sx(i * L.seg + L.seg / 2), bw = L.seg * 0.7 * kx;
+    g.strokeStyle = col; g.globalAlpha = 0.8; g.lineWidth = Math.max(1, 1.5 * k);
     g.beginPath(); g.moveTo(xm, sy(L.toY(hi, i))); g.lineTo(xm, sy(L.toY(lo, i))); g.stroke(); g.globalAlpha = 1;
     const top = sy(L.toY(Math.max(o, c), i)), bot = sy(L.toY(Math.min(o, c), i));
-    g.fillStyle = col; g.globalAlpha = 0.42; g.fillRect(xm - bw / 2, top, bw, Math.max(2 * k, bot - top)); g.globalAlpha = 1; // the chart sits in the background
+    // solid bodies with a dark edge so neighbouring candles read as separate bars (obstacles still glow on top)
+    { const bh = Math.max(2 * k, bot - top), x = xm - bw / 2; g.fillStyle = up ? '#1f8f84' : '#7a2d3c'; g.globalAlpha = 0.8; g.fillRect(x, top, bw, bh); g.globalAlpha = 1;
+      g.fillStyle = up ? 'rgba(120,255,230,.35)' : 'rgba(255,140,160,.18)'; g.fillRect(x, top, bw, Math.min(bh, 2 * k)); // bright top edge
+      if (bw > 4) { g.strokeStyle = '#0b0e1a'; g.lineWidth = Math.max(1, 1.5 * k); g.strokeRect(x, top, bw, bh); } }
   }
   // the price line you run on, with a faint area under it
   g.beginPath(); for (let i = i0; i <= i1 && i < L.y.length; i++) { const x = sx(i * L.seg), y = sy(L.y[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
@@ -333,15 +354,26 @@ function draw(t) {
     const base = sy(S.groundAt(L, p.x + p.w / 2)), a = sx(p.x), w = Math.max(p.w * kx, 7 * k); if (a > PW || a + w < 0) continue;
     const top = base - p.h * k, mid = a + w / 2;
     g.strokeStyle = '#ff8a87'; g.lineWidth = Math.max(1.5, 2 * k); g.beginPath(); g.moveTo(mid, top - 10 * k); g.lineTo(mid, base + 4 * k); g.stroke();
-    g.shadowColor = '#ff3b3b'; g.shadowBlur = 14 * k; g.fillStyle = '#ff3b3b'; g.fillRect(a, top, w, p.h * k); g.shadowBlur = 0; // obstacles glow, chart candles don't
-    g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(a, top, w * 0.3, p.h * k);
-    g.strokeStyle = '#fff'; g.lineWidth = 2 * k; g.strokeRect(a, top, w, p.h * k);
+    // obstacles: pulsing neon red with a hazard-striped outline, nothing like the chart behind
+    const pu = (Math.sin(t / 140 + p.x) + 1) / 2, hh = p.h * k;
+    g.shadowColor = '#ff2020'; g.shadowBlur = (16 + pu * 18) * k; g.fillStyle = pu > 0.5 ? '#ff2a2a' : '#ff4545'; g.fillRect(a, top, w, hh); g.shadowBlur = 0;
+    g.save(); g.beginPath(); g.rect(a, top, w, hh); g.clip(); g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 4 * k; for (let d = -hh; d < w + hh; d += 10 * k) { g.beginPath(); g.moveTo(a + d, top + hh); g.lineTo(a + d + hh, top); g.stroke(); } g.restore();
+    g.lineWidth = 3 * k; g.setLineDash([6 * k, 5 * k]); g.strokeStyle = '#ffd23f'; g.strokeRect(a, top, w, hh); g.lineDashOffset = 6 * k; g.strokeStyle = '#111'; g.strokeRect(a, top, w, hh); g.setLineDash([]); g.lineDashOffset = 0;
   }
   for (let i = 0; i < L.coins.length; i++) {
     if (run?.got.has(i)) continue; const c = L.coins[i], x = sx(c.x); if (x < -20 || x > PW + 20) continue;
     const y = sy(S.groundAt(L, c.x) + c.dy) + Math.sin(t / 300 + i) * 3 * k, r = 9 * k;
     g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.fillStyle = '#a36a00'; g.font = `800 ${11 * k}px Archivo, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('$', x, y + 0.5); g.textBaseline = 'alphabetic';
   }
+  // the whole day's chart, faint behind everything, with a pulsing red dot where you are now
+  { const n = L.y.length, x0 = 14 * dpr, x1 = PW - 14 * dpr, top = 70 * dpr, bot = Hc * 0.62; let lo = Infinity, hi = -Infinity; for (const p of C.points) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
+    const fy = p => bot - (p - lo) / ((hi - lo) || 1) * (bot - top), fx2 = i => x0 + i / (C.points.length - 1) * (x1 - x0);
+    g.beginPath(); C.points.forEach((p, i) => i ? g.lineTo(fx2(i), fy(p)) : g.moveTo(fx2(i), fy(p)));
+    g.strokeStyle = 'rgba(95,240,255,.22)'; g.lineWidth = 2 * dpr; g.shadowColor = '#5ff0ff'; g.shadowBlur = 10 * dpr; g.stroke(); g.shadowBlur = 0;
+    g.lineTo(x1, bot); g.lineTo(x0, bot); g.closePath(); const gr = g.createLinearGradient(0, top, 0, bot); gr.addColorStop(0, 'rgba(95,240,255,.07)'); gr.addColorStop(1, 'rgba(95,240,255,0)'); g.fillStyle = gr; g.fill();
+    const pr = Math.min(1, (run ? run.x : 40) / L.len), fi = pr * (C.points.length - 1), a = Math.floor(fi), b = Math.min(C.points.length - 1, a + 1), dx = fx2(fi), dy = fy(C.points[a] + (C.points[b] - C.points[a]) * (fi - a)), pu = (Math.sin(t / 160) + 1) / 2;
+    g.fillStyle = 'rgba(239,83,80,' + (0.35 - pu * 0.3) + ')'; g.beginPath(); g.arc(dx, dy, (6 + pu * 10) * dpr, 0, 7); g.fill();
+    g.fillStyle = '#ff3b3b'; g.shadowColor = '#ff3b3b'; g.shadowBlur = 12 * dpr; g.beginPath(); g.arc(dx, dy, 4.5 * dpr, 0, 7); g.fill(); g.shadowBlur = 0; }
   { const x = sx(L.len - 20); if (x < PW) for (let r = 0; r < 12; r++) for (let c = 0; c < 2; c++) { g.fillStyle = (r + c) % 2 ? '#fff' : '#15111c'; g.fillRect(x + c * 8 * k, r * 8 * k + sy(S.groundAt(L, L.len - 20)) - 96 * k, 8 * k, 8 * k); } }
   // particles
   parts = parts.filter(p => (p.life -= 1 / 60) > 0);
@@ -394,7 +426,7 @@ function frame(now) {
     events(prev);
     if (run.boost > 0 && Math.random() < 0.6) parts.push({ x: run.x - 20, y: run.y + 10 + Math.random() * 20, vx: -1.5, vy: -0.4, life: 0.4, c: Math.random() < 0.5 ? '#ff7a1f' : '#ffd23f' });
     if (run.dead || run.done) {
-      playing = false; fx.shake = run.dead ? 12 : 6; sfx(run.dead ? 'dead' : 'win');
+      playing = false; music.stop(); fx.shake = run.dead ? 12 : 6; sfx(run.dead ? 'dead' : 'win');
       for (let n = 0; n < 24; n++) parts.push({ x: run.x, y: run.y + 20, vx: (Math.random() - 0.5) * 6, vy: -Math.random() * 4, life: 0.9, c: run.dead ? '#ef5350' : ['#ffd23f', '#26a69a', '#5ff0ff', '#ff7a1f'][n % 4] });
       draw(now); setTimeout(finish, run.dead ? 650 : 350); return;
     }
@@ -410,7 +442,7 @@ function begin() {
   const nm = $('name').value.trim().toUpperCase(); try { localStorage.setItem('runner.name', nm); } catch {}
   run = S.start(L); jumps = []; want = false; acc = 0; last = performance.now(); parts = [];
   Object.assign(fx, { pops: [], shake: 0, combo: 0, comboT: 0, flip: 0, squash: 0, cd: 3, banner: null, lastCoins: 0, lastBoost: 0, lastLev: 1, passed: new Set() });
-  $('startScr').hidden = $('endScr').hidden = true; $('hud').hidden = false; playing = true; sfx('tick');
+  $('startScr').hidden = $('endScr').hidden = true; $('hud').hidden = false; playing = true; sfx('tick'); music.start();
   window.dzTrack?.('Runner start', { chart: C.chart });
   requestAnimationFrame(frame);
 }
@@ -440,7 +472,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Enter' && !playing) begin();
 });
 $('mute').textContent = muted ? '🔇' : '🔊';
-$('mute').addEventListener('pointerdown', e => { e.stopPropagation(); muted = !muted; $('mute').textContent = muted ? '🔇' : '🔊'; try { localStorage.setItem('runner.mute', muted ? '1' : '0'); } catch {} });
+$('mute').addEventListener('pointerdown', e => { e.stopPropagation(); muted = !muted; if (muted) music.stop(); else if (playing) music.start(); $('mute').textContent = muted ? '🔇' : '🔊'; try { localStorage.setItem('runner.mute', muted ? '1' : '0'); } catch {} });
 $('go').addEventListener('click', begin); $('again').addEventListener('click', begin);
 $('charts').addEventListener('click', e => { const b = e.target.closest('[data-chart]'); if (!b || playing || b.dataset.chart === chart) return; chart = b.dataset.chart; try { localStorage.setItem('runner.chart', chart); } catch {} $('endScr').hidden = true; $('startScr').hidden = false; load(); });
 $('share').addEventListener('click', () => {
