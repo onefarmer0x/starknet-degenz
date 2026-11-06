@@ -75,6 +75,22 @@ input.name { background: var(--r-panel); border: 1px solid var(--r-line); border
 .legend { display: grid; gap: 6px; font-size: 13px; color: var(--r-dim); }
 .legend span b { color: var(--r-text); }
 @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } .stage { aspect-ratio: 4 / 3; } }
+/* phones: a square stage (more room ahead of you) and start/end screens that fit or scroll inside it */
+@media (max-width: 600px) {
+  .stage { aspect-ratio: 1 / 1; min-height: 340px; }
+  .over { place-items: start center; overflow-y: auto; padding: 12px 10px; }
+  .over .box { gap: 8px; margin: auto 0; }
+  .over h2 { font-size: 30px; }
+  .over p { font-size: 13px; }
+  .avatars { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; max-width: 100%; padding: 4px 2px; scrollbar-width: none; }
+  .avatars button { flex: 0 0 48px; width: 48px; }
+  .avatars img { width: 42px; height: 42px; }
+  input.name { padding: 8px 10px; }
+  .btn { padding: 12px 28px; font-size: 18px; }
+  .keys { font-size: 12px; }
+  .hud { top: 8px; left: 8px; right: 8px; gap: 6px; font-size: 13px; }
+  .hud b { padding: 4px 7px; }
+}
 </style>
 <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); }; window.dzTrack = (name, data) => { try { window.va('event', { name, data }); } catch {} };</script>
 <script defer src="/_vercel/insights/script.js"></script>
@@ -303,10 +319,10 @@ function events(prev) {
 function draw(t) {
   if (!L) return;
   const dpr = cv.width / stage.getBoundingClientRect().width || 1, W = cv.width, Hc = cv.height, ax = AXIS * dpr, PW = W - ax;
-  const k = Hc / (S.H + 90), kx = k, camX = (run ? run.x : 40) - PW / kx * 0.28; // true proportions: jumps look like jumps
+  const k = Math.min(Hc / (S.H + 90), PW / 700), kx = k, padY = (Hc - (S.H + 90) * k) * 0.45, camX = (run ? run.x : 40) - PW / kx * 0.28; // true proportions: jumps look like jumps
   // the camera eases up and down with the runner instead of sitting still
   const wantY = run ? Math.max(-20, Math.min(110, run.y - 150)) : 0; fx.camY += (wantY - fx.camY) * 0.08;
-  const sx = x => (x - camX) * kx, sy = y => Hc - (y + 30 - fx.camY) * k;
+  const sx = x => (x - camX) * kx, sy = y => Hc - padY - (y + 30 - fx.camY) * k;
   // background and grid, like a trading terminal
   g.setTransform(1, 0, 0, 1, (Math.random() - 0.5) * fx.shake * dpr, (Math.random() - 0.5) * fx.shake * dpr); // screen shake
   g.fillStyle = '#0b0e1a'; g.fillRect(-20, -20, W + 40, Hc + 40);
@@ -442,7 +458,7 @@ function begin() {
   const nm = $('name').value.trim().toUpperCase(); try { localStorage.setItem('runner.name', nm); } catch {}
   run = S.start(L); jumps = []; want = false; acc = 0; last = performance.now(); parts = [];
   Object.assign(fx, { pops: [], shake: 0, combo: 0, comboT: 0, flip: 0, squash: 0, cd: 3, banner: null, lastCoins: 0, lastBoost: 0, lastLev: 1, passed: new Set() });
-  $('startScr').hidden = $('endScr').hidden = true; $('hud').hidden = false; playing = true; sfx('tick'); music.start();
+  $('startScr').hidden = $('endScr').hidden = true; $('hud').hidden = false; playing = true; sfx('tick'); music.start(); if (innerWidth <= 600) stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
   window.dzTrack?.('Runner start', { chart: C.chart });
   requestAnimationFrame(frame);
 }
