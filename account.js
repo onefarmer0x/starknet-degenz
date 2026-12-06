@@ -98,7 +98,7 @@
     }
     if (w.kind === 'ready-mobile') {
       const mod = await import('/vendor/ready-mobile.js');
-      const kit = mod.ArgentMobileConnector.init({ options: { dappName: 'Starknet Degenz', url: location.hostname, chainId: 'SN_MAIN', description: 'Starknet Degenz', icons: [], rpcUrl: 'https://api.cartridge.gg/x/starknet/mainnet' } });
+      const kit = mod.ArgentMobileConnector.init({ options: { dappName: 'Starknet Degenz', url: location.hostname, chainId: 'SN_MAIN', description: 'Starknet Degenz', icons: [], rpcUrl: 'https://starknet-rpc.publicnode.com' } });
       dlg.close(); const d = await kit.connect();
       return { addr: d.account, request: c => kit.request(c) };
     }
@@ -110,7 +110,14 @@
   // ---------- UI ----------
   let btn, menu, dlg;
   function build() {
-    const nav = document.querySelector('.topnav'); if (!nav || nav.querySelector('.acct')) return false;
+    const nav = document.querySelector('.topnav'); if (nav?.querySelector('.acct')) return false;
+    if (!nav) { // a page without the top bar (the game): no menu button, just the sign-in dialog for DegenzAccount.signIn()
+      const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+      dlg = document.createElement('dialog'); dlg.className = 'acct-dlg';
+      dlg.innerHTML = '<h3>Sign in</h3><p>Pick your wallet. It will ask you to sign a message: free, no transaction, nothing leaves your wallet.</p><div class="wl"></div><p class="err" role="alert"></p><div class="row"><button type="button">Close</button></div>';
+      document.body.appendChild(dlg); dlg.querySelector('.row button').onclick = () => dlg.close();
+      return true;
+    }
     const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
     const box = document.createElement('div'); box.className = 'acct';
     box.innerHTML = '<button class="acct-btn" type="button" aria-haspopup="menu" aria-expanded="false"></button><div class="acct-menu" role="menu" hidden></div>';
@@ -194,11 +201,23 @@
     dlg.querySelector('.err').textContent = ''; if (!dlg.open) dlg.showModal();
   }
   async function signIn(w, b) {
-    const err = dlg.querySelector('.err'); err.textContent = ''; if (b) b.disabled = true;
+    const err = dlg.querySelector('.err'); err.textContent = 'Waiting for ' + (w.name || 'your wallet') + '… check its popup (unlock it if it is locked).'; if (b) b.disabled = true;
+const slow = setTimeout(() => { if (err.textContent.startsWith('Waiting')) err.textContent = 'No answer from ' + (w.name || 'the wallet') + '. Open the extension: it may be locked, or have a request waiting.'; }, 12000);
     try {
       const { addr, request } = await connect(w, dlg); if (!addr) throw new Error('The wallet did not share an account.');
-      const n = await (await fetch('/api/pfauth?nonce=1')).json();
-      let sig = await request({ type: 'wallet_signTypedData', params: n.typedData });
+      // sign on the wallet's own network (mainnet, or Sepolia while paid tournaments are on testnet)
+      // chain ids come back as hex, padded hex, decimal or a name depending on the wallet: compare as numbers
+      const SEP = 0x534e5f5345504f4c4941n, MAIN = 0x534e5f4d41494en;
+      const netOf = c => { try { const v = /^SN_SEPOLIA$/i.test(c) ? SEP : /^SN_MAIN$/i.test(c) ? MAIN : BigInt(String(c).trim()); return v === SEP ? 'sepolia' : v === MAIN ? 'mainnet' : ''; } catch { return ''; } };
+      let net = ''; try { net = netOf(await request({ type: 'wallet_requestChainId' })); } catch {}
+      const ask = async nt => { const n = await (await fetch('/api/pfauth?nonce=1' + (nt ? '&net=' + nt : ''))).json(); return { n, sig: await request({ type: 'wallet_signTypedData', params: n.typedData }) }; };
+      let n, sig;
+      try { ({ n, sig } = await ask(net)); }
+      catch (e) { // wallet says "Expected <its chain>, got <ours>": sign again on the wallet's network
+        const m = String(e?.message || e).match(/expected\s+(0x[0-9a-f]+)/i), other = m && netOf(m[1]);
+        if (!other || other === net) throw e;
+        ({ n, sig } = await ask(other));
+      }
       if (sig && !Array.isArray(sig)) sig = sig.signature || [sig.r, sig.s]; // some wallets return { r, s }
       const r = await fetch('/api/pfauth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address: addr, signature: sig.map(x => typeof x === 'bigint' ? '0x' + x.toString(16) : String(x)), nonce: n.nonce }) });
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Sign-in failed.');
@@ -209,7 +228,8 @@
     } catch (e) {
       if (!dlg.open) dlg.showModal();
       err.textContent = /reject|cancel|abort|denied|declin/i.test(e?.message || '') || e?.code === 4001 ? 'Cancelled in the wallet.' : (e?.message || 'Sign-in failed.');
-    } finally { if (b) b.disabled = false; }
+      console.warn('[account] sign-in failed', e);
+    } finally { clearTimeout(slow); if (b) b.disabled = false; }
   }
   async function signOut() {
     try { await fetch('/api/pfauth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ logout: true }) }); } catch {}

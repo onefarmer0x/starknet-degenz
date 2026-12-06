@@ -485,7 +485,7 @@ footer { background: #0d0a18; color: #cfc4ea; border-top: 3px solid var(--ink); 
 const TOKEN = '0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100';
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const DEPLOY = 16480353;
-const RPC = 'https://api.cartridge.gg/x/starknet/mainnet';
+const RPCS = ['https://starknet-rpc.publicnode.com', 'https://api.zan.top/public/starknet-mainnet']; // free public RPCs (Cartridge's closed), tried in order
 const SEL_TRANSFER = '0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9';
 const SEL_SUPPLY = '0x1557182e4359a1f0c6301278e8f5b35a776ab58d39892581e357578fb287836';
 const EKUBO_CORE = 0x00000005dd3d2f4429af886cd1a3b08289dbcea99a294197e9eb43b0e0325b4bn;
@@ -533,8 +533,14 @@ const units = raw => Number(raw) / 1e18;
 const short = a => { const h = a.toString(16).padStart(64, '0'); return '0x' + h.slice(0, 4) + '…' + h.slice(-4); };
 
 async function rpc(method, params) {
-  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-  const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.result;
+  let last;
+  for (const url of RPCS) {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.result;
+    } catch (e) { last = e; }
+  }
+  throw last;
 }
 
 let supply = 0, burned = 0, pool = 0;

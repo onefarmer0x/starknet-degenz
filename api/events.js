@@ -23,6 +23,13 @@
 // world record) is disqualified automatically. A player whose report never arrives falls back to the host's record.
 // The standings are rebuilt from those numbers.
 //
+// Paid events (only when api/_chain.js is configured, Sepolia for now): create takes { fee } in STRK and the server
+// creates the event onchain (contracts/degenz_kart). Players pay the entry fee from their own wallet (approve + join,
+// sent by the page). Each player's report carries their signed-in wallet. Once the results are final, the server
+// signs the ranking (wallets of finishers who paid, in finishing order) and sends settle(): the contract pays
+// 50/30/20 straight from the pool, and the winner gets a kart NFT. If nobody who paid finished, the event is
+// cancelled onchain and players claim refunds. GET ?id also returns { chain } with the pool and whether you paid.
+//
 // Status: scheduled (until 10 min before) -> open (until 15 min after the start, or until results) -> finished |
 // expired (nobody played) | cancelled. Records expire 7 days after the start time.
 const crypto = require('crypto');
@@ -30,13 +37,18 @@ const RURL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const RTOK = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 const SITE = (process.env.SITE_URL || 'https://www.starknetdegenz.fun').replace(/\/+$/, '');
 const mem = globalThis.__pfauth || (globalThis.__pfauth = { kv: new Map() }); // shares the sign-in sessions in local dev
+const REG = 24 * 3600000; // paid registration opens 24h before the start (or at creation) and closes at the start
 const MIN = 60000, DOORS = 10 * MIN, GRACE = 15 * MIN, KEEP = 7 * 86400000, MAX_AHEAD = 30 * 86400000, PER_WALLET = 3;
 const MAPS = {
   bonfire: ['race', 'Bonfire Bay'], night: ['race', 'Night Rally'], halloween: ['race', 'Pumpkin Pass'], chain: ['race', 'Block Runner'], quantum: ['race', 'Quantum Loop'],
   pit: ['arena', 'The Pit'], degenz: ['arena', 'Degen Plaza'], stack: ['arena', 'Sky Stack'], maze: ['arena', 'Rug Maze'],
 };
 
+// Sepolia test deployments keep their tournaments apart from the live ones (same Redis): ev:* -> sep:ev:*
+const KP = process.env.KART_NETWORK === 'sepolia' && process.env.VERCEL_ENV !== 'production' ? 'sep:' : ''; // production uses the live keys even while paid events run on Sepolia
+const pk = k => KP && typeof k === 'string' && k.startsWith('ev:') ? KP + k : k;
 async function kv(...cmds) {
+  if (KP) cmds = cmds.map(([c, ...a]) => c === 'MGET' ? [c, ...a.map(pk)] : [c, pk(a[0]), ...a.slice(1)]);
   if (!RURL) return cmds.map(([c, k, ...a]) => {
     const m = mem.kv;
     const exp = m.get('exp:' + k); if (exp && exp < Date.now()) { m.delete(k); m.delete('exp:' + k); } // EX / PX like Redis
@@ -56,7 +68,7 @@ async function kv(...cmds) {
 }
 function body(req) {
   if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
-  return new Promise(res => { let s = ''; req.on('data', c => { s += c; if (s.length > 8000) req.destroy(); }); req.on('end', () => { try { res(JSON.parse(s)); } catch { res({}); } }); });
+  return new Promise(res => { let s = ''; req.on('data', c => { s += c; if (s.length > 200000) req.destroy(); }); req.on('end', () => { try { res(JSON.parse(s)); } catch { res({}); } }); });
 }
 function send(res, code, obj) { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store'); res.end(JSON.stringify(obj)); }
 const clean = (v, max) => String(v ?? '').replace(/[<>\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -82,6 +94,9 @@ function statusOf(e, now = Date.now()) {
 }
 async function load(id) { const [raw] = await kv(['GET', 'ev:' + id]); return raw ? JSON.parse(raw) : null; }
 const save = e => kv(['SET', 'ev:' + e.id, JSON.stringify(e), 'PX', String(Math.max(MIN, e.at + KEEP - Date.now()))]);
+const CH = () => require('./_chain.js'); // onchain side, loaded only when used
+const FEES = ['0.01', '0.1', '1', '5', '10']; // STRK entry fees offered
+const toWei = x => { const [i, d = ''] = String(x).split('.'); return (BigInt(i) * 10n ** 18n + BigInt((d + '0'.repeat(18)).slice(0, 18))).toString(); };
 const REPORT_WAIT = 2 * MIN; // after this, players who never reported keep the host's record
 const fmtTime = t => { const m = Math.floor(t / 60), x = t - m * 60; return `${m}:${x.toFixed(2).padStart(5, '0')}`; };
 // final standings: own reports first, host record as fallback, impossible results disqualified, then re-sorted
@@ -98,14 +113,64 @@ function settle(e, now = Date.now()) {
     : (b.kills - a.kills) || (a.hostPlace - b.hostPlace)));
   const out = rows.map((r, i) => ({ place: i + 1, name: r.name, human: r.human, dq: r.dq, score: r.dq ? 'DQ' : e.mode === 'race' ? (r.finished ? fmtTime(r.time) : 'DNF') : `${r.kills} kills` }));
   const waiting = rows.some(r => r.human && !r.own) && now < (e.finishedAt || 0) + REPORT_WAIT;
-  return { rows: out, state: waiting ? 'counting' : 'final' };
+  const prize = rows.filter(r => r.human && !r.dq && (e.mode !== 'race' || r.finished)).map(r => r.slot);
+  return { rows: out, state: waiting ? 'counting' : 'final', prize };
+}
+// registration closes at the start: too few paid players -> cancel onchain so everyone can claim their entry back
+async function chainMin(e) {
+  if (!e.chain || e.chain.done || e.cancelled || !CH().enabled || Date.now() < e.at) return e;
+  let info; try { info = await CH().eventInfo(e.chain.id); } catch { return e; }
+  if (info.players >= (e.minPlayers || 2) || info.status !== 'open') return e;
+  const [lock] = await kv(['SET', 'ev:chainlock:' + e.id, '1', 'NX', 'EX', '300']); if (!lock) return e;
+  try {
+    const fresh = await load(e.id) || e;
+    fresh.chain.cancelTx = await CH().cancel(e.chain.id); fresh.chain.done = Date.now();
+    fresh.cancelled = Date.now(); fresh.cancelReason = 'min'; fresh.registeredAtClose = info.players;
+    await save(fresh); await kv(['ZREM', 'ev:list', e.id]); return fresh;
+  } catch (err) { e.chain.error = String(err.message || err).slice(0, 200); await kv(['DEL', 'ev:chainlock:' + e.id]); return e; }
+}
+// once the standings are final: sign the ranking and pay out onchain (or cancel so everyone can refund)
+async function chainSettle(e) {
+  if (!e.chain || e.chain.done || !CH().enabled) return e;
+  const chk = settle(e); if (!chk || chk.state !== 'final') return e;
+  const [lock] = await kv(['SET', 'ev:chainlock:' + e.id, '1', 'NX', 'EX', '300']); if (!lock) return e;
+  try {
+    const seen = new Set(), ranking = [], slots = [];
+    for (const slot of chk.prize) { const w = e.reports?.[slot]?.wallet; if (w && !seen.has(BigInt(w))) { seen.add(BigInt(w)); ranking.push(w); slots.push(slot); } }
+    const times = slots.map(sl => { const r = e.reports[sl]; return e.mode === 'race' ? (r.timeMs || Math.round((r.time || 0) * 1000)) : (r.kills || 0); });
+    const logs = slots.length ? ((await kv(['MGET', ...slots.map(sl => 'ev:run:' + e.id + ':' + sl)]))[0] || []).map(x => x || '') : [];
+    const fresh = await load(e.id) || e; // pick up anything saved meanwhile
+    if (ranking.length) {
+      const st = await CH().settle(e.chain.id, ranking, times, logs);
+      fresh.chain.settleTx = st.tx; fresh.chain.logsHash = st.logsHash; fresh.chain.times = times;
+      fresh.chain.ranking = ranking; await kv(['DEL', 'ev:results']);
+      try { fresh.chain.kart = await CH().mintKart(ranking[0], e.id); } catch (err) { fresh.chain.kartError = String(err.message || err).slice(0, 120); }
+    } else {
+      fresh.chain.cancelTx = await CH().cancel(e.chain.id); // nobody who paid finished: everyone can claim a refund
+    }
+    fresh.chain.done = Date.now(); await save(fresh); return fresh;
+  } catch (err) {
+    e.chain.error = String(err.message || err).slice(0, 200); await kv(['DEL', 'ev:chainlock:' + e.id]); return e;
+  }
+}
+// a paid ticket: proof for the room host that this wallet paid the entry (signed here, checked here)
+const ticketOf = (id, wallet) => crypto.createHmac('sha256', 'kart-ticket:' + (process.env.KART_RESULT_KEY || '')).update(id + ':' + BigInt(wallet).toString(16)).digest('hex').slice(0, 32);
+async function chainView(e, who) {
+  if (!e.chain) return null;
+  const c = { network: e.chain.network, contract: e.chain.contract, id: e.chain.id, fee: e.chain.fee, token: e.chain.token, explorer: CH().EXPLORER,
+    createTx: e.chain.tx, settleTx: e.chain.settleTx || null, times: e.chain.times || null, logsHash: e.chain.logsHash || null, cancelTx: e.chain.cancelTx || null, ranking: e.chain.ranking || null, kart: e.chain.kart || null, kartError: e.chain.kartError || null, error: e.chain.error || null };
+  try { Object.assign(c, await CH().eventInfo(e.chain.id)); } catch {}
+  if (who) { try { c.paid = await CH().hasJoined(e.chain.id, who); } catch { c.paid = null; } c.you = who; if (c.paid) c.ticket = { wallet: who, value: ticketOf(e.id, who) }; }
+  try { c.registered = await CH().entrants(e.chain.id); } catch { c.registered = null; }
+  if (CH().enabled) c.joinCalls = await CH().joinCalls(e.chain.id, e.chain.fee);
+  return c;
 }
 async function view(e) {
   const [room] = await kv(['GET', 'ev:room:' + e.id]);
   const { creator, ...pub } = e;
   const chk = settle(e); delete pub.reports; delete pub.minTime; delete pub.verdict;
   if (chk) pub.results = chk.rows;
-  return { ...pub, resultState: chk?.state || null, by: creator ? creator.slice(0, 6) + '…' + creator.slice(-4) : '', mine: false, status: statusOf(e), doorsAt: e.at - DOORS, closesAt: e.at + GRACE, room: room ? JSON.parse(room) : null, link: `${SITE}/e/${e.id}` };
+  return { ...pub, resultState: chk?.state || null, by: creator ? creator.slice(0, 6) + '…' + creator.slice(-4) : '', mine: false, status: statusOf(e), regAt: Math.max(e.created || 0, e.at - REG), doorsAt: e.at - DOORS, closesAt: e.at + GRACE, room: room ? JSON.parse(room) : null, link: `${SITE}/e/${e.id}` };
 }
 
 // ---------------- share card (PNG) ----------------
@@ -231,18 +296,40 @@ module.exports = async (req, res) => {
         res.setHeader('cache-control', q.get('f') || q.get('v') ? 'public, max-age=86400, s-maxage=31536000, immutable' : 'public, max-age=60, s-maxage=300');
         return res.end(png);
       }
+      if (q.get('results')) {
+        // every finished paid tournament, from the contract (cached a minute: it reads all events)
+        if (!CH().enabled) return send(res, 200, { events: [], network: null });
+        const [hit] = await kv(['GET', 'ev:results']);
+        if (hit) return send(res, 200, JSON.parse(hit));
+        const out = { events: await CH().results(), explorer: CH().EXPLORER, network: CH().NET, at: Date.now() };
+        await kv(['SET', 'ev:results', JSON.stringify(out), 'EX', '60']);
+        return send(res, 200, out);
+      }
+      if (q.get('mine') || q.get('player')) {
+        // a wallet's paid tournaments: your own (?mine=1, with refund buttons) or anyone's (?player=0x…, public: it's all onchain)
+        const me = await whoIs(req).catch(() => null), pl = q.get('player');
+        if (pl && !/^0x[0-9a-fA-F]{1,64}$/.test(pl)) return send(res, 400, { error: 'bad address' });
+        const who = pl || me;
+        if (!who) return send(res, 401, { error: 'Sign in to see your tournaments.' });
+        if (!CH().enabled) return send(res, 200, { events: [], paid: null });
+        const list = await CH().myEvents(who);
+        const metas = list.length ? (await kv(['MGET', ...list.map(x => 'ev:chainmeta:' + CH().T + ':' + x.id)]))[0] || [] : [];
+        const self = !!me && BigInt(me) === BigInt(who);
+        const events = list.map((x, i) => { const m = metas[i] ? JSON.parse(metas[i]) : null; return { ...x, title: x.title || m?.title || `Tournament #${x.id}`, link: m?.id || null, refundCall: self && x.refundable ? CH().refundCall(x.id) : null }; });
+        return send(res, 200, { events, self, explorer: CH().EXPLORER, network: CH().NET });
+      }
       if (q.get('id')) {
         const id = String(q.get('id')).toUpperCase(), e = validId(id) ? await load(id) : null;
         if (!e) return send(res, 404, { error: 'That tournament does not exist or has ended.' });
-        const v = await view(e), who = await whoIs(req).catch(() => null);
-        return send(res, 200, { ...v, mine: !!who && who === e.creator });
+        const ev = await chainSettle(await chainMin(e)), v = await view(ev), who = await whoIs(req).catch(() => null);
+        return send(res, 200, { ...v, chain: await chainView(ev, who), mine: !!who && who === e.creator });
       }
       // list: everything not yet finished or expired, soonest first
       const ids = await kv(['ZRANGEBYSCORE', 'ev:list', String(Date.now() - GRACE), '+inf']);
       const raws = (ids[0] || []).length ? (await kv(['MGET', ...ids[0].slice(0, 60).map(i => 'ev:' + i)]))[0] : [];
       const events = [];
       for (const raw of raws || []) { if (!raw) continue; const e = JSON.parse(raw), st = statusOf(e); if (st === 'scheduled' || st === 'open') events.push(await view(e)); }
-      return send(res, 200, { events: events.slice(0, 30) });
+      return send(res, 200, { events: events.slice(0, 30), paid: CH().enabled ? { network: CH().NET, fees: FEES, tournaments: CH().T, karts: CH().K, explorer: CH().EXPLORER } : null });
     }
     if (req.method !== 'POST') return send(res, 405, { error: 'method' });
     const b = await body(req), now = Date.now();
@@ -261,19 +348,35 @@ module.exports = async (req, res) => {
       const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       const id = Array.from(crypto.randomBytes(6), x => alphabet[x % alphabet.length]).join('');
       const e = { id, title, creator: who, at, tz, players: int(c.players, 2, 12, 4), map, mode: MAPS[map][0], laps: int(c.laps, 1, 9, 3), mins: int(c.mins, 1, 10, 3), created: now };
+      e.minPlayers = int(c.min, 2, e.players, 2);
+      if (c.fee && c.fee !== '0') {
+        if (!CH().enabled) return send(res, 400, { error: 'Paid tournaments are not switched on here.' });
+        if (!FEES.includes(String(c.fee))) return send(res, 400, { error: 'Pick one of the entry fees offered.' });
+        try {
+          const fee = toWei(c.fee), made = await CH().createEvent(fee, e.players, at, { title: e.title, map: e.map, mode: e.mode, length: e.mode === 'race' ? e.laps : e.mins, creator: who });
+          e.chain = { network: CH().NET, contract: CH().T, token: CH().TOKEN, id: made.id, fee, feeLabel: c.fee, tx: made.tx };
+          await kv(['SET', 'ev:chainmeta:' + CH().T + ':' + made.id, JSON.stringify({ id, title, at, map })]);
+        } catch (err) { return send(res, 502, { error: 'Could not create the paid event onchain: ' + String(err.message || err).slice(0, 160) }); }
+      }
       await save(e); await kv(['ZADD', 'ev:list', String(at), id]);
       await warmCard(e); // the CDN has the card before anyone shares the link
       return send(res, 200, { ...(await view(e)), mine: true });
     }
 
-    const id = String(b.cancel || b.room || b.results || b.report || '').toUpperCase();
+    const id = String(b.cancel || b.room || b.results || b.report || b.ticket || '').toUpperCase();
     if (!validId(id)) return send(res, 400, { error: 'bad event' });
     const e = await load(id); if (!e) return send(res, 404, { error: 'That tournament does not exist or has ended.' });
     const st = statusOf(e);
 
+    if (b.ticket) {
+      // the room host asks: did this guest pay? (paid events only)
+      const ok = !e.chain || (/^0x[0-9a-fA-F]{1,64}$/.test(String(b.wallet || '')) && typeof b.value === 'string' && b.value.length === 32 && crypto.timingSafeEqual(Buffer.from(b.value), Buffer.from(ticketOf(id, b.wallet))));
+      return send(res, 200, { ok });
+    }
     if (b.cancel) {
       const who = await whoIs(req); if (!who || who !== e.creator) return send(res, 403, { error: 'Only the creator can cancel it.' });
       if (st !== 'scheduled') return send(res, 409, { error: 'It can only be cancelled before doors open.' });
+      if (e.chain && !e.chain.done && CH().enabled) { try { e.chain.cancelTx = await CH().cancel(e.chain.id); e.chain.done = now; } catch (err) { return send(res, 502, { error: 'Could not cancel onchain: ' + String(err.message || err).slice(0, 160) }); } }
       e.cancelled = now; await save(e); await kv(['ZREM', 'ev:list', id]); await warmCard(e);
       return send(res, 200, await view(e));
     }
@@ -314,11 +417,26 @@ module.exports = async (req, res) => {
       const slot = int(b.slot, 0, 11, -1); if (slot < 0) return send(res, 400, { error: 'bad seat' });
       e.reports ||= {};
       if (e.resultsCode && String(b.code || '').toUpperCase() !== e.resultsCode) return send(res, 403, { error: 'not the event room' });
-      if (!e.reports[slot]) { e.reports[slot] = { code: String(b.code || '').toUpperCase().slice(0, 5), finished: !!b.finished, time: Math.round(+b.time * 100) / 100 || 0, kills: int(b.kills, 0, 999, 0), at: now }; await save(e); }
+      let wallet = null;
+      if (e.chain) {
+        const who = await whoIs(req).catch(() => null);
+        if (who && !Object.entries(e.reports).some(([k, r]) => +k !== slot && r.wallet && BigInt(r.wallet) === BigInt(who))) {
+          try { if (await CH().hasJoined(e.chain.id, who)) wallet = who; } catch {}
+        }
+      }
+      // the run log (kart-sim.js inputs) is replayed here: its time replaces the one the browser claims.
+      // Paid events count only replayed runs; a missing or rejected log is a DNF.
+      let replay = null;
+      if (b.run || e.chain) {
+        try { replay = !b.run ? { ok: false, reason: 'no run log' } : +b.run.slot !== slot ? { ok: false, reason: 'log is for another seat' } : require('./_kartverify')(b.run, { map: e.map, laps: e.laps }); } catch (err) { replay = { ok: false, reason: 'replay failed' }; }
+        if (replay.ok && replay.finished) { b.finished = true; b.time = replay.timeMs / 1000; b.timeMs = replay.timeMs; } else if (e.mode === 'race') { b.finished = false; b.time = 0; }
+      }
+      if (!e.reports[slot] && b.run && e.chain) await kv(['SET', 'ev:run:' + id + ':' + slot, JSON.stringify(b.run), 'PX', String(KEEP + 30 * 86400000)]); // kept past the event: the onchain logs hash commits to it
+      if (!e.reports[slot]) { e.reports[slot] = { wallet, timeMs: b.timeMs || null, verified: replay ? !!(replay.ok && replay.finished) : null, replayReason: replay && !replay.ok ? String(replay.reason || '').slice(0, 60) : undefined, code: String(b.code || '').toUpperCase().slice(0, 5), finished: !!b.finished, time: Math.round(+b.time * 100) / 100 || 0, kills: int(b.kills, 0, 999, 0), at: now }; await save(e); }
       return send(res, 200, { ok: true });
     }
     send(res, 400, { error: 'unknown request' });
   } catch (err) {
-    send(res, 500, { error: 'Tournaments are unavailable right now.' });
+    send(res, 500, { error: 'Tournaments are unavailable right now.', detail: KP ? String(err?.stack || err).slice(0, 400) : undefined }); // detail on Sepolia test deployments only
   }
 };

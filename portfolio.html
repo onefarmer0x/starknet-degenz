@@ -160,6 +160,39 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
   .det .ico-links a, .det .ico-links button { width: 42px; height: 42px; font-size: 18px; border-radius: 12px; }
   tr.tr-sub td:first-child { padding-left: 14px; }
 }
+/* polish: 24h line, allocation bar, token tools, $DEGENZ row, guest banner, share card */
+.chg { font-size: 14px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.chg small { color: var(--pf-dim); }
+.alloc { display: flex; height: 8px; border-radius: 99px; overflow: hidden; margin-top: 12px; background: var(--pf-panel2); }
+.alloc i { display: block; height: 100%; min-width: 2px; }
+.alloc-k { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 12px; color: var(--pf-dim); }
+.alloc-k b { color: var(--pf-text); font-weight: 600; }
+.alloc-k i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+.summary.two { grid-template-columns: 1.4fr 1fr; }
+.tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; }
+.tools input[type=search], .tools select { background: var(--pf-panel2); border: 1px solid var(--pf-line); border-radius: 10px; color: var(--pf-text); padding: 9px 12px; font: inherit; font-size: 14px; }
+.tools input[type=search] { flex: 1 1 160px; min-width: 0; }
+.tools input:focus, .tools select:focus { outline: 2px solid var(--pf-ember); outline-offset: 1px; }
+.upd-wrap { display: inline-flex; align-items: center; gap: 4px; color: var(--pf-dim); font-size: 12px; }
+.upd-wrap .link { font-size: 13px; padding: 4px 6px; }
+.btn.sm { padding: 8px 14px; font-size: 13px; }
+tr.degenz td { background: linear-gradient(90deg, rgba(255, 122, 31, 0.13), rgba(255, 122, 31, 0.02)); }
+tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
+.burn { display: inline-block; margin-top: 4px; background: var(--pf-ember); color: #150b05 !important; border: 0 !important; border-radius: 999px; padding: 2px 9px; font: 700 11px inherit; font-family: inherit; text-decoration: none; }
+.getdgz { margin: 10px 0 0; font-size: 13px; color: var(--pf-dim); text-align: center; }
+.getdgz a { color: var(--pf-ember); }
+.gate.guest { display: flex; align-items: center; gap: 14px; text-align: left; padding: 14px 16px; margin-bottom: 14px; }
+.gate.guest .gate-ic, .gate.guest h2 { display: none; }
+.gate.guest p { margin: 0; max-width: none; flex: 1; font-size: 14px; }
+.gate.guest .btn { padding: 10px 14px; font-size: 13px; }
+[hidden] { display: none !important; }
+@media (max-width: 720px) { .summary.two .stat { grid-column: 1 / -1; } }
+.mob-chg { display: none; }
+@media (max-width: 720px) { .mob-chg { display: block; font-weight: 400; font-size: 12px; } .gate.guest { flex-direction: column; align-items: stretch; text-align: center; } }
+#shareDlg { width: min(640px, calc(100vw - 32px)); }
+#shareCv { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--pf-line); display: block; }
+.share-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.share-row .grow { flex: 1; }
 </style>
 <!-- Vercel Web Analytics (enable it in the Vercel dashboard); dzTrack() sends custom events -->
 <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); }; window.dzTrack = (name, data) => { try { window.va('event', { name, data }); } catch {} };</script>
@@ -168,7 +201,7 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
 <body>
 <nav class="topnav" aria-label="Main">
   <a class="logo" href="/"><img src="/favicon-64.png" alt=""><span>$DEGENZ</span></a>
-  <div class="links"><a href="/">Home</a><a href="/#stats">Stats</a><a href="/#chart">Chart</a><a href="/bonfire">Bonfire</a><a href="/race">Race</a><a href="/portfolio" aria-current="page">Portfolio</a><a href="https://t.me/starknet_degenz" target="_blank" rel="noopener">Telegram</a></div>
+  <div class="links"><a href="/">Home</a><a href="/#stats">Stats</a><a href="/#chart">Chart</a><a href="/bonfire">Bonfire</a><a href="/portfolio" aria-current="page">Portfolio</a><a href="https://t.me/starknet_degenz" target="_blank" rel="noopener">Telegram</a></div>
   <a class="buy" href="https://brothereli.com/launchpad/token/0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100" target="_blank" rel="noopener">BUY $DEGENZ</a>
 </nav>
 <main class="wrap">
@@ -177,8 +210,8 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
 
   <section class="card gate" id="gate" hidden>
     <div class="gate-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="34" height="34"><path fill="currentColor" d="M5 4h12a2 2 0 0 1 2 2v1h-2V6H5a1 1 0 0 0 0 2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm11 9.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z"/></svg></div>
-    <h2>Sign in to see your portfolio</h2>
-    <p>Sign in with your Starknet wallet to track it and any other wallets you add. It's a free signature: no transaction, nothing leaves your wallet.</p>
+    <h2>Sign in to save your wallets</h2>
+    <p id="gateText">👀 Just looking? Paste any wallet below. <b>Sign in</b> to save your wallets, names and bundles on every device (a free signature, no transaction).</p>
     <button class="btn" id="gateSignIn" type="button">Sign in with Starknet wallet</button>
   </section>
   <div id="app" hidden>
@@ -205,18 +238,35 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
     </form>
   </dialog>
 
+  <dialog id="shareDlg">
+    <h3>Share your bag</h3>
+    <canvas id="shareCv" width="1200" height="630"></canvas>
+    <div class="share-row">
+      <label class="seg-toggle"><input type="checkbox" id="shareHide"> Hide $ amounts</label><span class="grow"></span>
+      <button class="btn ghost sm" id="shareX" type="button">Post on 𝕏</button>
+      <button class="btn ghost sm" id="shareDl" type="button">⬇ Save image</button>
+      <button class="btn sm" id="shareGo" type="button">Share</button>
+      <button class="btn ghost sm" id="shareClose" type="button">Close</button>
+    </div>
+  </dialog>
+
   <section class="summary" id="summary" hidden>
-    <div class="card stat total"><div class="k">Total value</div><div class="v" id="sTotal">$0</div><div class="s" id="sTotalSub"></div></div>
+    <div class="card stat total"><div class="k">Total value</div><div class="v" id="sTotal">$0</div><div class="chg" id="sChg"></div><div class="s" id="sTotalSub"></div><div class="alloc" id="alloc" hidden></div><div class="alloc-k" id="allocK"></div></div>
     <div class="card stat"><div class="k">Tokens</div><div class="v" id="sTokens">0</div><div class="s" id="sTokSub"></div></div>
-    <div class="card stat"><div class="k">NFTs</div><div class="v" id="sNfts">–</div><div class="s" id="sNftSub"></div></div>
+    <div class="card stat" id="nftStat"><div class="k">NFTs</div><div class="v" id="sNfts">–</div><div class="s" id="sNftSub"></div></div>
   </section>
 
   <div id="results" hidden>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" aria-selected="true" data-tab="tokens">Tokens</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="nfts">NFTs</button>
-      <span class="grow"></span><label class="seg-toggle" id="perWalletBox" hidden><input type="checkbox" id="perWallet"> Per wallet</label><span class="upd" id="upd"></span>
-      <button class="btn ghost" id="refresh" type="button">↻ Refresh</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="nfts" id="nftTab">NFTs</button>
+      <span class="grow"></span><label class="seg-toggle" id="perWalletBox" hidden><input type="checkbox" id="perWallet"> Per wallet</label><span class="upd-wrap"><span class="upd" id="upd"></span><button class="link" id="refresh" type="button" title="Rescan balances and fetch new prices">↻ Refresh</button></span>
+      <button class="btn sm" id="shareBtn" type="button">📸 Share</button>
+    </div>
+    <div class="tools" id="tools">
+      <input type="search" id="q" placeholder="Search tokens" aria-label="Search tokens" autocomplete="off" spellcheck="false">
+      <select id="sort" aria-label="Sort tokens"><option value="value">Sort: Value</option><option value="chg">Sort: 24h change</option><option value="name">Sort: Name</option></select>
+      <label class="seg-toggle"><input type="checkbox" id="dust" checked> Hide under $1</label>
     </div>
     <div class="card" id="pTokens"></div>
     <div class="card" id="pNfts" hidden></div>
@@ -230,9 +280,24 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const short = a => a.slice(0, 6) + '…' + a.slice(-4);
   const norm = a => '0x' + a.replace(/^0x/i, '').toLowerCase().replace(/^0+/, '').padStart(64, '0');
-  const usd = v => v == null ? '–' : v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? '$' + v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : v >= 1 ? '$' + v.toFixed(2) : v > 0 ? '$' + v.toPrecision(2) : '$0';
-  const price = v => v == null ? '–' : v >= 1 ? '$' + v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : v > 0 ? '$' + v.toPrecision(3) : '$0';
-  const amt = v => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : v >= 1 ? v.toFixed(2) : v.toPrecision(3);
+  // one rule for every number. Values: $1.23M, $4,409, $12.34, $0.19, <$0.01. Prices: $3,512.40, $1.00, $0.0650,
+  // tiny ones as $0.0₅123. Balances: 1.23B, 4.56M, 12,345, 489, 12.5, 0.999, 0.0123.
+  const nf = (v, o) => v.toLocaleString('en-US', o);
+  const usd = v => v == null ? '–' : v >= 1e6 ? '$' + nf(v / 1e6, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + 'M' : v >= 1e3 ? '$' + nf(v, { maximumFractionDigits: 0 }) : v >= 0.01 ? '$' + nf(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : v > 0 ? '<$0.01' : '$0.00';
+  const SUB = '₀₁₂₃₄₅₆₇₈₉';
+  const price = v => {
+    if (v == null) return '–'; if (v >= 1) return '$' + nf(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); if (!(v > 0)) return '$0.00';
+    if (v >= 1e-4) return '$' + nf(v, { minimumSignificantDigits: 3, maximumSignificantDigits: 3 });
+    const z = Math.floor(-Math.log10(v)) - 1, d = String(Math.round(v * 10 ** (z + 3)));
+    return '$0.0' + String(z).split('').map(c => SUB[c]).join('') + d.slice(0, 3);
+  };
+  const amt = v => v >= 1e9 ? nf(v / 1e9, { maximumFractionDigits: 2 }) + 'B' : v >= 1e6 ? nf(v / 1e6, { maximumFractionDigits: 2 }) + 'M' : v >= 1 ? nf(v, { maximumFractionDigits: v >= 1e3 ? 0 : 2 }) : v > 0 ? nf(v, { maximumSignificantDigits: 3 }) : '0';
+  const pct = v => (v >= 0 ? '+' : '') + v.toFixed(Math.abs(v) < 10 ? 2 : 1) + '%';
+  const DGZ = '0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100', BUY = 'https://brothereli.com/launchpad/token/' + DGZ;
+  const ACOL = ['#ff7a1f', '#e9c46a', '#4fd27a', '#6ab0ff', '#c58bff'];
+  // the bag's move over 24h, from each token's pool change: value now minus value a day ago
+  const dayMove = toks => { let now = 0, then = 0; for (const t of toks) { const c = t.pool?.change24; if (c == null || !t.value) continue; now += t.value; then += t.value / (1 + c / 100); } return then > 0 ? { usd: now - then, pct: (now / then - 1) * 100 } : null; };
+  const allocOf = (toks, total) => { const top = toks.filter(t => t.value > 0).slice().sort((a, b) => b.value - a.value), parts = top.slice(0, 4).map(t => ({ s: t.symbol, v: t.value })), rest = top.slice(4).reduce((s, t) => s + t.value, 0); if (rest > 0) parts.push({ s: 'Others', v: rest }); return parts.map((p, i) => ({ ...p, p: p.v / total * 100, c: p.s === 'Others' ? '#5a4c47' : ACOL[i] })); };
 
   // saved state: wallets (address + name) and bundles (named groups of wallets), stored on the signed-in wallet's
   // account (api/pfauth.js). Nothing is shown or kept while signed out. Views: 'all', 'w:<address>', 'b:<bundle id>'.
@@ -263,7 +328,8 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
   // the account menu (account.js) handles connecting / signing; we just follow it
   function onAuth(address, saved) {
     if (address && address !== me) {
-      me = address; st = mergeIn(saved, me);
+      const guest = st.wallets; me = address; st = mergeIn(saved, me);
+      for (const w of guest) if (!st.wallets.some(x => x.a === w.a)) st.wallets.push(w); // keep what you looked at before signing in
       if (pendingAddr && !st.wallets.some(w => w.a === pendingAddr)) st.wallets.push({ a: pendingAddr, label: '' });
       view = pendingAddr ? 'w:' + pendingAddr : 'w:' + me; pendingAddr = null;
       save(); render(); st.wallets.forEach(w => { if (!data[w.a]) load(w.a); });
@@ -281,8 +347,9 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
     const sel = $('addBundle'), cur = sel.value;
     sel.innerHTML = '<option value="">No bundle</option>' + st.bundles.map(b => `<option value="${b.id}">📦 ${esc(b.name)}</option>`).join('') + '<option value="+new">+ New bundle…</option>';
     sel.value = [...sel.options].some(o => o.value === cur) ? cur : '';
-    $('wHead').hidden = !ws.length; $('bHead').hidden = ws.length < 2 && !st.bundles.length;
-    $('intro').hidden = ws.length > 0;
+    $('wHead').hidden = !ws.length; $('bHead').hidden = !me || (ws.length < 2 && !st.bundles.length);
+    $('intro').hidden = ws.length > 0; $('intro').textContent = me ? 'Add a wallet above to see everything in it.' : 'Paste any Starknet wallet above to see what’s in it.';
+    $('addForm').querySelector('[type=submit]').textContent = me ? 'Add wallet' : 'View wallet'; $('addBundle').hidden = !me;
   }
 
   // combine the selected wallet(s) into one list: same token across wallets is summed
@@ -319,12 +386,12 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
   }
   function row(t) {
     const logo = t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=ph>${esc(t.symbol.slice(0, 3))}</span>'">` : `<span class="ph">${esc((t.symbol || '?').slice(0, 3))}</span>`;
-    const ch = t.pool?.change24, isOpen = open.has(t.address);
+    const ch = t.pool?.change24, isOpen = open.has(t.address), dgz = norm(t.address) === DGZ;
     wantInfo(t);
     const subs = perWallet && t.by?.length && viewAddrs().length > 1 ? t.by.slice().sort((x, y) => (y.value || 0) - (x.value || 0)).map(p => { const w = st.wallets.find(x => x.a === p.a); return `<tr class="tr-sub"><td>↳ <b>${esc(w ? nameOf(w) : short(p.a))}</b></td><td>${amt(p.balance)}</td><td class="hide-sm"></td><td>${usd(p.value)}</td><td class="hide-sm pool-col"></td><td class="hide-sm"></td></tr>`; }).join('') : '';
-    return `<tr class="tr-tok${isOpen ? ' open' : ''}" data-tok="${t.address}" tabindex="0" aria-expanded="${isOpen}"><td><div class="tok">${logo}<div><b>${esc(t.symbol)}${t.verified ? '<span class="ver" title="Verified on AVNU">✔</span>' : ''}<span class="chev">▶</span></b><small>${esc(t.name)}</small></div></div></td>
-      <td>${amt(t.balance)}</td><td class="hide-sm">${price(t.price)}${ch != null ? `<br><small class="${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '+' : ''}${ch.toFixed(1)}%</small>` : ''}</td>
-      <td class="val">${usd(t.value)}</td>
+    return `<tr class="tr-tok${isOpen ? ' open' : ''}${dgz ? ' degenz' : ''}" data-tok="${t.address}" tabindex="0" aria-expanded="${isOpen}"><td><div class="tok">${logo}<div><b>${esc(t.symbol)}${t.verified ? '<span class="ver" title="Verified on AVNU">✔</span>' : ''}<span class="chev">▶</span></b><small>${esc(t.name)}</small>${dgz ? '<a class="burn" href="/bonfire" title="Burn some in the Bonfire">🔥 Burn</a>' : ''}</div></div></td>
+      <td>${amt(t.balance)}</td><td class="hide-sm">${price(t.price)}${ch != null ? `<br><small class="${ch >= 0 ? 'up' : 'down'}">${pct(ch)}</small>` : ''}</td>
+      <td class="val">${usd(t.value)}${ch != null ? `<span class="mob-chg ${ch >= 0 ? 'up' : 'down'}">${pct(ch)}</span>` : ''}</td>
       <td class="hide-sm pool-col">${t.pool ? `${esc(t.pool.name)}<br><small class="dim">liq ${usd(t.pool.liq)}</small>` : '<span class="dim">no pool</span>'}</td>
       <td class="hide-sm lk">${links(t)}</td></tr>${subs}${isOpen ? detail(t) : ''}`;
   }
@@ -359,13 +426,20 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
     if (view.startsWith('b:') && !bundleOf(view.slice(2))) view = 'all';
     if (view.startsWith('w:') && !st.wallets.some(w => 'w:' + w.a === view)) view = 'all';
     if (view === 'all' && st.wallets.length === 1) view = 'w:' + st.wallets[0].a;
-    $('gate').hidden = !!me; $('app').hidden = !me;
-    if (!me) return;
+    $('gate').hidden = !!me; $('app').hidden = false; $('gate').classList.add('guest');
     renderWallets();
     const any = st.wallets.length > 0; $('summary').hidden = $('results').hidden = !any; if (!any) return;
     const c = combined(), real = c.tokens.filter(t => t.counted), rest = c.tokens.filter(t => !t.counted);
     const total = real.reduce((s, t) => s + t.value, 0), errs = c.addrs.filter(a => data[a]?.error);
     $('sTotal').textContent = usd(total);
+    $('shareBtn').hidden = !(total > 0) || c.loading;
+    const mv = c.loading ? null : dayMove(real);
+    $('sChg').innerHTML = mv ? `<span class="${mv.usd >= 0 ? 'up' : 'down'}">${mv.usd >= 0 ? '▲ +' : '▼ −'}${usd(Math.abs(mv.usd))} (${pct(mv.pct)})</span> <small>24h</small>` : '';
+    const al = total > 0 && !c.loading ? allocOf(real, total) : [];
+    $('alloc').hidden = !al.length; $('alloc').innerHTML = al.map(p => `<i style="width:${p.p}%;background:${p.c}" title="${esc(p.s)} ${p.p.toFixed(1)}%"></i>`).join('');
+    $('allocK').innerHTML = al.map(p => `<span><i style="background:${p.c}"></i><b>${esc(p.s)}</b> ${p.p < 0.1 ? '<0.1' : p.p.toFixed(p.p < 10 ? 1 : 0)}%</span>`).join('');
+    const nftOn = !!c.nfts; $('nftStat').hidden = $('nftTab').hidden = !nftOn; $('summary').classList.toggle('two', !nftOn); if (!nftOn && tab === 'nfts') tab = 'tokens';
+    $('tools').hidden = tab !== 'tokens' || !c.tokens.length;
     $('sTotalSub').innerHTML = c.loading ? '<span class="loading"></span>Scanning…' : errs.length ? `⚠ ${errs.length} wallet${errs.length > 1 ? 's' : ''} failed to load` : c.delayed ? '⏳ Some prices are delayed (busy price feed), refresh in a minute' : c.addrs.length > 1 ? `across ${c.addrs.length} wallets${view.startsWith('b:') ? ' in ' + esc(bundleOf(view.slice(2)).name) : ''}` : '';
     $('sTokens').textContent = real.length; $('sTokSub').textContent = rest.length ? `+${rest.length} unpriced / spam` : '';
     $('sNfts').textContent = c.nfts ? c.nfts.reduce((s, n) => s + (n.count || 1), 0) : '–'; $('sNftSub').textContent = c.nfts ? `${c.nfts.length} collections` : 'not connected';
@@ -375,7 +449,16 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
     $('pTokens').hidden = tab !== 'tokens'; $('pNfts').hidden = tab !== 'nfts';
     if (!c.addrs.length) $('pTokens').innerHTML = '<div class="empty">This bundle has no wallets yet. Tap ✎ on it to add some.</div>';
     else if (!c.tokens.length) $('pTokens').innerHTML = `<div class="empty">${c.loading ? '<span class="loading"></span>Scanning 3,000+ tokens on Starknet… (takes ~5 s)' : errs.length ? esc(data[errs[0]].error) : 'No tokens found.'}</div>`;
-    else $('pTokens').innerHTML = (real.length ? table(real) : '<div class="empty">No priced tokens.</div>') + (rest.length ? `<details class="more"><summary>Show ${rest.length} unpriced or low-liquidity tokens (often airdropped spam)</summary>${table(rest)}</details>` : '');
+    else {
+      const qq = $('q').value.trim().toLowerCase(), hit = t => !qq || (t.symbol || '').toLowerCase().includes(qq) || (t.name || '').toLowerCase().includes(qq) || t.address.includes(qq);
+      const srt = $('sort').value, cmp = srt === 'chg' ? (a, b) => (b.pool?.change24 ?? -1e9) - (a.pool?.change24 ?? -1e9) : srt === 'name' ? (a, b) => (a.symbol || '').localeCompare(b.symbol || '') : (a, b) => (b.value || 0) - (a.value || 0);
+      const shown = real.filter(hit).filter(t => !$('dust').checked || qq || t.value >= 1 || norm(t.address) === DGZ).sort(cmp), dust = real.filter(hit).length - shown.length, restQ = rest.filter(hit);
+      const hasDgz = c.tokens.some(t => norm(t.address) === DGZ);
+      $('pTokens').innerHTML = (shown.length ? table(shown) : `<div class="empty">${qq ? 'No tokens match “' + esc(qq) + '”.' : 'No priced tokens.'}</div>`)
+        + (dust ? `<p class="getdgz">${dust} small balance${dust > 1 ? 's' : ''} under $1 hidden · <a href="#" data-dust>show</a></p>` : '')
+        + (!hasDgz && !c.loading && !qq ? `<p class="getdgz">🔥 No $DEGENZ in this bag yet. <a href="${BUY}" target="_blank" rel="noopener">Get $DEGENZ →</a></p>` : '')
+        + (restQ.length ? `<details class="more"><summary>Show ${restQ.length} unpriced or low-liquidity tokens (often airdropped spam)</summary>${table(restQ)}</details>` : '');
+    }
     $('pNfts').innerHTML = c.nfts ? (c.nfts.length ? `<div class="nfts">${c.nfts.map(n => `<a class="nft" href="https://voyager.online/contract/${esc(n.contract)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit"><div class="img" ${n.image ? `style="background-image:url('${esc(n.image)}')"` : ''}>${n.image ? '' : '🖼️'}</div><div class="meta"><b>${esc(n.name)}</b><small>${n.count > 1 ? `×${n.count}` : n.tokenId != null ? '#' + esc(String(n.tokenId).slice(0, 10)) : ''}</small></div></a>`).join('')}</div>` : '<div class="empty">No NFTs in this wallet.</div>')
       : `<div class="empty">🖼️ NFT scanning is coming soon.<br><small>${esc(c.nftNote || '')}</small></div>`;
   }
@@ -459,6 +542,56 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
   });
   $('pTokens').addEventListener('keydown', e => { const tr = e.target.closest?.('tr.tr-tok'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleTok(tr.dataset.tok); } });
   $('refresh').addEventListener('click', () => viewAddrs().forEach(a => load(a, true)));
+  $('q').addEventListener('input', renderSoon); $('sort').addEventListener('change', render); $('dust').addEventListener('change', render);
+  $('pTokens').addEventListener('click', e => { if (e.target.closest('[data-dust]')) { e.preventDefault(); $('dust').checked = false; render(); } });
+
+  // share card: "My Starknet bag", drawn on a canvas in the page (total, 24h, allocation, top 3), amounts optional
+  function bagNow() {
+    const c = combined(), real = c.tokens.filter(t => t.counted && t.value > 0), total = real.reduce((s, t) => s + t.value, 0);
+    return { total, mv: dayMove(real), al: total > 0 ? allocOf(real, total) : [], top: real.slice().sort((a, b) => b.value - a.value).slice(0, 3), dgz: real.find(t => norm(t.address) === DGZ) };
+  }
+  async function drawCard() {
+    const cv = $('shareCv'), g = cv.getContext('2d'), W = 1200, H = 630, hide = $('shareHide').checked, b = bagNow();
+    try { await Promise.all(['400 90px Anton', '700 30px Archivo', '500 26px "DM Mono"'].map(x => document.fonts.load(x))); } catch {}
+    const bg = g.createRadialGradient(W * 0.85, H * 1.1, 40, W * 0.85, H * 1.1, 760); bg.addColorStop(0, '#5a2108'); bg.addColorStop(0.45, '#1a0c08'); bg.addColorStop(1, '#070506');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#2b2022'; g.lineWidth = 2; g.strokeRect(1, 1, W - 2, H - 2);
+    const logo = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = '/favicon-64.png'; });
+    if (logo) g.drawImage(logo, 60, 50, 52, 52);
+    g.fillStyle = '#ff7a1f'; g.font = '400 34px Anton, Impact, sans-serif'; g.textBaseline = 'middle'; g.fillText('$DEGENZ PORTFOLIO', 128, 78);
+    g.fillStyle = '#ece4dc'; g.font = '400 64px Anton, Impact, sans-serif'; g.textBaseline = 'alphabetic'; g.fillText('MY STARKNET BAG', 60, 190);
+    g.fillStyle = '#e9c46a'; g.font = '400 120px Anton, Impact, sans-serif'; g.fillText(hide ? '$•••••' : usd(b.total), 60, 330);
+    if (b.mv) { g.fillStyle = b.mv.usd >= 0 ? '#4fd27a' : '#ff4b4b'; g.font = '700 34px Archivo, sans-serif'; g.fillText((b.mv.usd >= 0 ? '▲ ' : '▼ ') + (hide ? '' : (b.mv.usd >= 0 ? '+' : '−') + usd(Math.abs(b.mv.usd)) + '  ') + pct(b.mv.pct) + '  24h', 64, 390); }
+    let x = 60; const bw = 640; g.fillStyle = '#181213'; g.fillRect(60, 430, bw, 16);
+    for (const p of b.al) { const w = bw * p.p / 100; g.fillStyle = p.c; g.fillRect(x, 430, Math.max(w, 2), 16); x += w; }
+    g.font = '500 24px "DM Mono", monospace'; x = 60;
+    for (const p of b.al) { const t = p.s + ' ' + (p.p < 0.1 ? '<0.1' : p.p.toFixed(p.p < 10 ? 1 : 0)) + '%'; if (x + g.measureText(t).width > 60 + bw + 40) break; g.fillStyle = p.c; g.fillRect(x, 476, 14, 14); g.fillStyle = '#ece4dc'; g.fillText(t, x + 22, 491); x += g.measureText(t).width + 50; }
+    // top 3 on the right
+    g.fillStyle = '#8f8079'; g.font = '700 22px Archivo, sans-serif'; g.fillText('TOP HOLDINGS', 790, 190);
+    b.top.forEach((t, i) => {
+      const y = 240 + i * 92; g.fillStyle = '#100c0d'; g.strokeStyle = '#2b2022'; g.beginPath(); g.roundRect(780, y - 40, 360, 76, 14); g.fill(); g.stroke();
+      g.fillStyle = ACOL[i]; g.beginPath(); g.arc(822, y - 2, 22, 0, 7); g.fill();
+      g.fillStyle = '#150b05'; g.font = '700 16px Archivo, sans-serif'; g.textAlign = 'center'; g.fillText((t.symbol || '?').slice(0, 3).toUpperCase(), 822, y + 4); g.textAlign = 'left';
+      g.fillStyle = '#ece4dc'; g.font = '700 28px Archivo, sans-serif'; g.fillText((t.symbol || '?').slice(0, 10), 860, y + 8);
+      g.textAlign = 'right'; g.fillStyle = '#e9c46a'; g.font = '500 24px "DM Mono", monospace'; g.fillText(hide ? (t.value / b.total * 100).toFixed(1) + '%' : usd(t.value), 1120, y + 8); g.textAlign = 'left';
+    });
+    if (b.dgz) { g.fillStyle = '#ff7a1f'; g.font = '700 26px Archivo, sans-serif'; g.fillText('🔥 $DEGENZ holder', 790, 575); }
+    g.fillStyle = '#ece4dc'; g.font = '500 26px "DM Mono", monospace'; g.fillText('Track yours → starknetdegenz.fun/portfolio', 60, 575);
+  }
+  const cardBlob = () => new Promise(r => $('shareCv').toBlob(r, 'image/png'));
+  const shareText = () => { const b = bagNow(), hide = $('shareHide').checked; return `My Starknet bag${hide ? '' : ': ' + usd(b.total)}${b.mv ? ` (${pct(b.mv.pct)} 24h)` : ''} ${b.dgz ? '🔥 holding $DEGENZ' : ''}
+Track every Starknet token in one place 👇`; };
+  $('shareBtn').addEventListener('click', () => { $('shareDlg').showModal(); drawCard(); window.dzTrack?.('Portfolio share', { step: 'open' }); });
+  $('shareHide').addEventListener('change', drawCard);
+  $('shareClose').addEventListener('click', () => $('shareDlg').close());
+  $('shareDl').addEventListener('click', async () => { const u = URL.createObjectURL(await cardBlob()), a = document.createElement('a'); a.href = u; a.download = 'my-starknet-bag.png'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 4000); });
+  $('shareX').addEventListener('click', () => { window.open('https://x.com/intent/post?text=' + encodeURIComponent(shareText()) + '&url=' + encodeURIComponent('https://www.starknetdegenz.fun/portfolio'), '_blank', 'noopener'); window.dzTrack?.('Portfolio share', { step: 'x' }); });
+  $('shareGo').addEventListener('click', async () => {
+    const file = new File([await cardBlob()], 'my-starknet-bag.png', { type: 'image/png' });
+    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text: shareText() + ' https://www.starknetdegenz.fun/portfolio' }); } catch {} }
+    else $('shareDl').click();
+  });
+  $('shareGo').hidden = !navigator.canShare;
 
   function openSettingsIfAsked() {
     if (location.hash !== '#settings') return;
@@ -473,7 +606,8 @@ tr.tr-sub b { color: var(--pf-text); font-weight: 600; }
     const qa = new URLSearchParams(location.search).get('address');
     if (qa && /^0x[0-9a-fA-F]{1,64}$/.test(qa)) { pendingAddr = norm(qa); history.replaceState(null, '', '/portfolio' + location.hash); }
     const acct = await (window.DegenzAccount?.ready || Promise.resolve({})).catch(() => ({}));
-    if (acct.address) onAuth(acct.address, acct.state); else render();
+    if (acct.address) onAuth(acct.address, acct.state);
+    else { if (pendingAddr) { st.wallets.push({ a: pendingAddr, label: '' }); view = 'w:' + pendingAddr; load(pendingAddr); pendingAddr = null; } render(); }
     openSettingsIfAsked();
   }
   start();

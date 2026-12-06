@@ -64,12 +64,12 @@ html[data-mode="dark"] .ld-row b { color: #ece4dc; }
   html .topnav .buy, html .topnav .mode + .buy { margin-left: auto; }
   body.has-dock { padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
   .dock {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: grid; grid-template-columns: repeat(5, 1fr); align-items: end;
-    height: calc(64px + env(safe-area-inset-bottom, 0px)); padding: 0 6px env(safe-area-inset-bottom, 0px);
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: grid; grid-template-columns: repeat(3, 1fr) 66px repeat(3, 1fr); align-items: end;
+    height: calc(64px + env(safe-area-inset-bottom, 0px)); padding: 0 2px env(safe-area-inset-bottom, 0px);
     background: rgba(7, 5, 6, 0.94); border-top: 1px solid var(--d-line, #2b2022); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   }
-  .dock a { display: grid; justify-items: center; gap: 2px; padding: 8px 0 9px; text-decoration: none; color: var(--d-dim, #8f8079); font: 400 13px/1 "Bangers", Impact, sans-serif; letter-spacing: 0.08em; -webkit-tap-highlight-color: transparent; }
-  .dock a .i { font-size: 22px; line-height: 1; filter: grayscale(0.6); transition: transform 0.15s, filter 0.15s; }
+  .dock a { display: grid; justify-items: center; gap: 2px; padding: 8px 0 9px; text-decoration: none; color: var(--d-dim, #8f8079); font: 400 11px/1 "Bangers", Impact, sans-serif; letter-spacing: 0.05em; white-space: nowrap; min-width: 0; -webkit-tap-highlight-color: transparent; }
+  .dock a .i { font-size: 20px; line-height: 1; filter: grayscale(0.6); transition: transform 0.15s, filter 0.15s; }
   .dock a.on { color: var(--d-text, #ece4dc); }
   .dock a.on .i { filter: none; transform: translateY(-2px); text-shadow: 0 0 14px rgba(255, 43, 43, 0.7); }
   .dock a.on::after { content: ""; width: 18px; height: 3px; border-radius: 2px; background: var(--d-blood, #ff2b2b); box-shadow: 0 0 8px var(--d-blood, #ff2b2b); margin-top: 2px; }
@@ -77,7 +77,7 @@ html[data-mode="dark"] .ld-row b { color: #ece4dc; }
   /* the BUY coin sits up out of the bar */
   .dock .buyc { position: relative; padding: 0 0 7px; color: #fff; }
   .dock .coin {
-    width: 62px; height: 62px; margin-top: -26px; border-radius: 50%; display: grid; place-items: center;
+    width: 58px; height: 58px; margin-top: -24px; border-radius: 50%; display: grid; place-items: center;
     background: radial-gradient(circle at 35% 30%, #ffb36a, #ff6a13 55%, #c43d00); border: 3px solid #15111c;
     box-shadow: 0 0 0 4px rgba(7, 5, 6, 0.94), 0 0 22px rgba(255, 106, 19, 0.65); font: 400 20px/1 "Bangers", Impact, sans-serif; letter-spacing: 0.04em;
     -webkit-text-stroke: 0.6px #15111c; animation: coinpulse 2.4s ease-in-out infinite;

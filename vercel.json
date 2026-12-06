@@ -9,8 +9,8 @@
       "maxDuration": 30
     },
     "api/events.js": {
-      "maxDuration": 20,
-      "includeFiles": "api/_fonts/**"
+      "maxDuration": 60,
+      "includeFiles": "{api/_fonts/**,kart-sim.js,kart-maps.json,tools/kart-result-sign.js}"
     }
   },
   "rewrites": [
@@ -25,6 +25,10 @@
     {
       "source": "/api/nft/:id",
       "destination": "/api/nft?id=:id"
+    },
+    {
+      "source": "/api/kart/:id",
+      "destination": "/api/nft?kart=:id"
     },
     {
       "source": "/e/:id",

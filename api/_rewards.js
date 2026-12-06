@@ -2,7 +2,7 @@
 // Everything is decided here on the server: one claim per address per UTC day, streaks, XP, and badges checked
 // against on-chain data ($DEGENZ held, $DEGENZ burned). Kart stats are reported by the game and only unlock cosmetics.
 // Stored under rw:<address> as one JSON record. (Files starting with _ are not deployed as their own endpoint.)
-const RPCS = (process.env.STARKNET_RPC || 'https://api.cartridge.gg/x/starknet/mainnet').split(',').map(s => s.trim()).filter(Boolean);
+const RPCS = ((process.env.STARKNET_RPC ? process.env.STARKNET_RPC + ',' : '') + 'https://starknet-rpc.publicnode.com,https://api.zan.top/public/starknet-mainnet').split(',').map(s => s.trim()).filter(Boolean);
 const TOKEN = '0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100';
 const DEPLOY_BLOCK = 16480353;
 const SEL = {
@@ -17,7 +17,7 @@ const DAY_MS = 86400000, CHAIN_TTL = 10 * 60 * 1000;
 // ---- badge NFTs (contracts/degenz_badges): earned badges can be minted as ERC-721 tokens ----
 // BADGE_CONTRACT = the deployed contract, BADGE_NETWORK = mainnet | sepolia, BADGE_SIGNER_KEY = the site's signing key
 // (made with tools/badge-signer.js). The key can only say "this wallet earned this badge"; it holds no funds.
-const NFT_NET = { mainnet: { chainId: '0x534e5f4d41494e', rpc: 'https://api.cartridge.gg/x/starknet/mainnet' }, sepolia: { chainId: '0x534e5f5345504f4c4941', rpc: 'https://api.cartridge.gg/x/starknet/sepolia' } };
+const NFT_NET = { mainnet: { chainId: '0x534e5f4d41494e', rpc: 'https://starknet-rpc.publicnode.com' }, sepolia: { chainId: '0x534e5f5345504f4c4941', rpc: 'https://starknet-sepolia-rpc.publicnode.com' } };
 const nftCfg = () => {
   const net = NFT_NET[process.env.BADGE_NETWORK || 'mainnet'], contract = process.env.BADGE_CONTRACT, key = process.env.BADGE_SIGNER_KEY;
   return net && /^0x[0-9a-fA-F]{1,64}$/.test(contract || '') && /^0x[0-9a-fA-F]{1,64}$/.test(key || '') ? { ...net, network: process.env.BADGE_NETWORK || 'mainnet', contract, key } : null;

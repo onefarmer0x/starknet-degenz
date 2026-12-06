@@ -153,6 +153,15 @@ button.badge:focus-visible { outline: 2px solid var(--p-ember); outline-offset: 
       </div>
     </section>
 
+    <div id="tournWrap" hidden>
+      <h2>Tournaments</h2>
+      <section class="card">
+        <div class="stats" id="tStats"></div>
+        <div id="tList" style="display:grid;gap:8px;margin-top:12px"></div>
+        <p class="note" id="tNote" style="margin:10px 0 0"></p>
+      </section>
+    </div>
+
     <h2>Badges</h2>
     <div id="badges"></div>
 
@@ -202,7 +211,28 @@ const CATS = [
 const asked = new URLSearchParams(location.search).get('address');
 let shown = null; // address on screen
 
+// paid Degenz Kart tournaments, read from the contract by the site (api/events.js ?player=)
+const tWei = w => { const n = BigInt(w || 0), i = n / 10n ** 18n, d = String(n % 10n ** 18n).padStart(18, '0').replace(/0+$/, ''); return d ? `${i}.${d.slice(0, 4)}` : String(i); };
+const tEsc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let tFor = null;
+async function loadTourn(addr, mine) {
+  if (tFor === addr) return; tFor = addr;
+  let j = null; try { const r = await fetch('/api/events?player=' + encodeURIComponent(addr), { cache: 'no-store' }); if (r.ok) j = await r.json(); } catch {}
+  if (tFor !== addr) return;
+  if (!j?.network) { $('tournWrap').hidden = true; return; } // paid tournaments off on this deployment
+  $('tournWrap').hidden = false;
+  const ev = j.events || [], wins = ev.filter(x => x.won?.place === 1).length, podiums = ev.filter(x => x.won).length;
+  const won = ev.reduce((a, x) => a + BigInt(x.won?.amount || 0), 0n), owed = ev.filter(x => x.refundable);
+  $('tStats').innerHTML = [['Played', ev.length], ['Wins 🥇', wins], ['Podiums', podiums], ['STRK won', tWei(won)]].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+  $('tList').innerHTML = ev.length ? ev.slice(0, 10).map(x => {
+    const res = x.won ? `${['🥇', '🥈', '🥉'][x.won.place - 1] || '🏅'} +${tWei(x.won.amount)} STRK` : x.refunded ? '↩️ refunded' : x.status === 'cancelled' || x.status === 'expired' ? '↩️ entry waiting' : x.status === 'settled' ? 'no prize' : '⏳ upcoming';
+    return `<div style="display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--d-line,#2b2022);padding-top:8px"><span><b>${tEsc(x.title || 'Tournament #' + x.id)}</b><br><small style="color:var(--d-dim,#8f8079)">${new Date(x.start).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${tEsc(x.map)} · entry ${tWei(x.fee)} STRK${x.won?.tx ? ` · <a href="${j.explorer}tx/${x.won.tx}" target="_blank" rel="noopener">tx ↗</a>` : ''}</small></span><b style="white-space:nowrap">${res}</b></div>`;
+  }).join('') : `<p class="note" style="margin:0">${mine ? 'No paid tournaments yet.' : 'No paid tournaments yet for this wallet.'} <a href="/race?tournaments">Find one in Degenz Kart</a>.</p>`;
+  $('tNote').innerHTML = mine && owed.length ? `↩️ ${owed.length} entr${owed.length > 1 ? 'ies' : 'y'} (${tWei(owed.reduce((a, x) => a + BigInt(x.fee), 0n))} STRK) waiting from cancelled tournaments: claim ${owed.length > 1 ? 'them' : 'it'} in <a href="/race?tournaments">Degenz Kart → Tournaments → 👤 Mine</a>.` : (j.network !== 'mainnet' ? `Starknet ${tEsc(j.network)} testnet.` : '');
+}
+
 function paint(v, mine) {
+  loadTourn(v.address, mine);
   shown = v.address; shownView = v; shownMine = !!mine; $('share').hidden = !mine;
   $('gate').hidden = true; $('app').hidden = false; $('mine').hidden = !mine;
   const hue = parseInt(v.address.slice(-6), 16) % 360;

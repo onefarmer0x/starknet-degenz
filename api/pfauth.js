@@ -17,7 +17,14 @@ const RW = require('./_rewards.js');
 const { typedData: TD, RpcProvider, num } = require('starknet');
 const RURL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const RTOK = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-const RPCS = (process.env.STARKNET_RPC || 'https://api.cartridge.gg/x/starknet/mainnet').split(',').map(s => s.trim()).filter(Boolean);
+// sign-in works from a wallet on mainnet or on Sepolia (paid tournaments are tested there): the page asks for a
+// message on the wallet's own network and the account is checked on that network
+const RPC_BY = {
+  mainnet: ((process.env.STARKNET_RPC ? process.env.STARKNET_RPC + ',' : '') + 'https://starknet-rpc.publicnode.com,https://api.zan.top/public/starknet-mainnet').split(',').map(s => s.trim()).filter(Boolean),
+  sepolia: [process.env.KART_RPC || 'https://starknet-sepolia-rpc.publicnode.com'],
+};
+const DEFAULT_NET = process.env.KART_NETWORK === 'sepolia' && process.env.VERCEL_ENV !== 'production' ? 'sepolia' : 'mainnet';
+const netOf = x => x === 'sepolia' || x === 'mainnet' ? x : DEFAULT_NET;
 const mem = globalThis.__pfauth || (globalThis.__pfauth = { kv: new Map() }); // local dev without Redis
 const DAY = 86400, SESSION_DAYS = 30;
 
@@ -52,20 +59,20 @@ function clean(s) {
   return { wallets, bundles };
 }
 
-const loginMessage = (nonce, issued) => ({
+const loginMessage = (nonce, issued, net) => ({
   types: {
     StarknetDomain: [{ name: 'name', type: 'shortstring' }, { name: 'version', type: 'shortstring' }, { name: 'chainId', type: 'shortstring' }, { name: 'revision', type: 'shortstring' }],
     Login: [{ name: 'action', type: 'shortstring' }, { name: 'site', type: 'shortstring' }, { name: 'nonce', type: 'felt' }, { name: 'issued', type: 'felt' }],
   },
   primaryType: 'Login',
-  domain: { name: 'Degenz Portfolio', version: '1', chainId: 'SN_MAIN', revision: '1' },
+  domain: { name: 'Degenz Portfolio', version: '1', chainId: net === 'sepolia' ? 'SN_SEPOLIA' : 'SN_MAIN', revision: '1' },
   message: { action: 'Sign in (free, no transaction)', site: 'starknetdegenz.fun', nonce, issued: String(issued) },
 });
 
 // ask the account contract itself (works for Argent / Ready, Braavos and any other Starknet account)
-async function validSignature(address, hash, sig) {
+async function validSignature(address, hash, sig, net) {
   const calldata = [hash, String(sig.length), ...sig.map(x => num.toHex(x))];
-  for (const url of RPCS) {
+  for (const url of RPC_BY[net]) {
     const p = new RpcProvider({ nodeUrl: url });
     for (const entrypoint of ['is_valid_signature', 'isValidSignature']) {
       try {
@@ -87,9 +94,9 @@ module.exports = async (req, res) => {
     if (!RURL && process.env.VERCEL) return send(res, 503, { error: 'store not configured' });
     const q = new URL(req.url, 'http://x').searchParams;
     if (req.method === 'GET' && q.get('nonce')) {
-      const nonce = '0x' + crypto.randomBytes(24).toString('hex'), issued = Math.floor(Date.now() / 1000);
-      await kv(['SET', 'pf:nonce:' + nonce, String(issued), 'EX', 300]);
-      return send(res, 200, { nonce, typedData: loginMessage(nonce, issued) });
+      const nonce = '0x' + crypto.randomBytes(24).toString('hex'), issued = Math.floor(Date.now() / 1000), net = netOf(q.get('net'));
+      await kv(['SET', 'pf:nonce:' + nonce, issued + ':' + net, 'EX', 300]);
+      return send(res, 200, { nonce, net, typedData: loginMessage(nonce, issued, net) });
     }
     if (req.method === 'GET' && q.get('profile')) {
       if (!/^0x[0-9a-fA-F]{1,64}$/.test(q.get('profile'))) return send(res, 400, { error: 'bad address' });
@@ -128,12 +135,13 @@ module.exports = async (req, res) => {
     }
     // sign in
     if (!/^0x[0-9a-fA-F]{1,64}$/.test(String(b.address || '')) || !Array.isArray(b.signature) || !b.signature.length || b.signature.length > 40) return send(res, 400, { error: 'bad sign-in request' });
-    const [issued] = await kv(['GETDEL', 'pf:nonce:' + String(b.nonce || '')]); // one use only
-    if (!issued) return send(res, 400, { error: 'Sign-in message expired, try again.' });
+    const [stored] = await kv(['GETDEL', 'pf:nonce:' + String(b.nonce || '')]); // one use only
+    const [issued, net = DEFAULT_NET] = String(stored || '').split(':');
+    if (!stored) return send(res, 400, { error: 'Sign-in message expired, try again.' });
     const address = norm(b.address);
-    const hash = TD.getMessageHash(loginMessage(String(b.nonce), issued), address);
+    const hash = TD.getMessageHash(loginMessage(String(b.nonce), issued, net), address);
     let ok;
-    try { ok = await validSignature(address, hash, b.signature.map(String)); } catch (e) { return send(res, 400, { error: e.message }); }
+    try { ok = await validSignature(address, hash, b.signature.map(String), net); } catch (e) { return send(res, 400, { error: e.message }); }
     if (!ok) return send(res, 401, { error: 'The signature did not check out for this wallet.' });
     const session = crypto.randomBytes(24).toString('base64').replace(/[^A-Za-z0-9]/g, '');
     const [, raw] = await kv(['SET', 'pf:sess:' + session, address, 'EX', SESSION_DAYS * DAY], ['GET', 'pf:user:' + address]);

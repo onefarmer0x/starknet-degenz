@@ -1,5 +1,6 @@
 server.js
 wolves/README.txt
-tools
+tools/*
+!tools/kart-result-sign.js
 .env*
 contracts

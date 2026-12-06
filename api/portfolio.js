@@ -7,7 +7,7 @@
 // separated list tried in order; defaults to Cartridge's free public endpoint).
 // Built for many visitors: prices/pools (5 min) and whole scans (60 s) are shared through Redis, and each visitor
 // can start at most SCAN_LIMIT fresh scans a minute.
-const RPCS = (process.env.STARKNET_RPC || 'https://api.cartridge.gg/x/starknet/mainnet').split(',').map(s => s.trim()).filter(Boolean);
+const RPCS = ((process.env.STARKNET_RPC ? process.env.STARKNET_RPC + ',' : '') + 'https://starknet-rpc.publicnode.com,https://api.zan.top/public/starknet-mainnet').split(',').map(s => s.trim()).filter(Boolean);
 const SCAN_LIMIT = 10;
 const RURL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const RTOK = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -43,52 +43,64 @@ async function tokenList() {
 
 // ---------- balances: batched starknet_call, balanceOf then balance_of for the ones that errored ----------
 async function rpcBatch(calls) {
-  const body = calls.map((c, id) => ({ jsonrpc: '2.0', id, method: 'starknet_call', params: { request: { contract_address: c.a, entry_point_selector: c.sel, calldata: [c.who] }, block_id: 'latest' } }));
+  const body = calls.map((c, id) => ({ jsonrpc: '2.0', id, method: 'starknet_call', params: { request: { contract_address: c.a, entry_point_selector: c.sel, calldata: c.calldata || [c.who] }, block_id: 'latest' } }));
+  // free RPCs rate-limit big bursts (429): wait and retry, then move on to the next one. A slow one is dropped after 12 s.
   for (const url of RPCS) {
-    try {
-      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      const out = await r.json(); if (!Array.isArray(out)) throw new Error('rpc batch');
-      const byId = new Map(out.map(x => [x.id, x])); return calls.map((_, i) => byId.get(i));
-    } catch {}
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
+        if (r.status === 429) { await new Promise(w => setTimeout(w, 1200 * (attempt + 1))); continue; }
+        const out = await r.json(); if (!Array.isArray(out)) throw new Error('rpc batch');
+        const byId = new Map(out.map(x => [x.id, x])); return calls.map((_, i) => byId.get(i));
+      } catch { break; }
+    }
   }
   throw new Error('rpc unavailable');
 }
+// Multicall (Cairo 0, mainnet): aggregate(calls, calldata) -> (block, retdata) where retdata is each call's
+// [len, ...values]. One failing token reverts its whole group, so a group that fails is split in two until the
+// bad token is alone; those are retried with balance_of (older tokens), and any still failing are skipped.
+const MULTICALL = '0x05754af3760f3356da99aea5c3ec39ccac7783d925a19666ebbeca58ff0087f4';
+const SEL_AGGREGATE = '0x23ce8154ba7968a9d040577a2140e30474cee3aad4ba52d26bc483e648643f4'; // selector of 'aggregate'
+const hx = n => '0x' + n.toString(16); // public RPCs want every felt as 0x hex
 async function balances(who, tokens) {
-  const res = new Map(), CH = 250;
-  const run = async (list, sel) => {
-    const failed = [];
-    const chunks = []; for (let i = 0; i < list.length; i += CH) chunks.push(list.slice(i, i + CH));
-    for (let i = 0; i < chunks.length; i += 4) {
-      await Promise.all(chunks.slice(i, i + 4).map(async ch => {
-        let rows; try { rows = await rpcBatch(ch.map(t => ({ a: t.a, sel, who }))); } catch { failed.push(...ch); return; }
-        rows.forEach((x, j) => {
-          if (!x || x.error || !x.result) { failed.push(ch[j]); return; }
-          const v = BigInt(x.result[0] || 0) + (BigInt(x.result[1] || 0) << 128n);
-          if (v > 0n) res.set(ch[j].a, v);
-        });
-      }));
+  const res = new Map(), GROUP = 100, PER_REQUEST = 20;
+  const scan = async (list, sel) => {
+    const bad = [], queue = [];
+    for (let i = 0; i < list.length; i += GROUP) queue.push(list.slice(i, i + GROUP));
+    while (queue.length) {
+      const groups = queue.splice(0, PER_REQUEST);
+      const rows = await rpcBatch(groups.map(g => ({ a: MULTICALL, sel: SEL_AGGREGATE, calldata: [hx(g.length), ...g.flatMap((t, i) => [t.a, sel, hx(i), '0x1']), hx(g.length), ...g.map(() => who)] })));
+      groups.forEach((g, i) => {
+        const x = rows[i];
+        if (x?.result) {
+          const d = x.result.slice(2).map(BigInt); let p = 0;
+          for (const t of g) { const n = Number(d[p++] || 0n); const v = (d[p] || 0n) + ((n > 1 ? d[p + 1] || 0n : 0n) << 128n); p += n; if (v > 0n) res.set(t.a, v); }
+        } else if (g.length === 1) bad.push(g[0]);
+        else queue.push(g.slice(0, g.length >> 1), g.slice(g.length >> 1));
+      });
     }
-    return failed;
+    return bad;
   };
-  const failed = await run(tokens, SEL.balanceOf);
-  if (failed.length > tokens.length * 0.5) throw new Error('Starknet RPC is busy'); // most batches failed: don't show a half-empty wallet
-  if (failed.length) await run(failed, SEL.balance_of);
+  const bad = await scan(tokens, SEL.balanceOf);
+  if (bad.length > tokens.length * 0.5) throw new Error('Starknet RPC is busy'); // most groups failed: don't show a half-empty wallet
+  if (bad.length) await scan(bad, SEL.balance_of);
   return res;
 }
 
 // ---------- prices + pools ----------
-async function avnuMarket() {
-  if (mem.market && Date.now() - mem.marketAt < 300e3) return mem.market;
+async function avnuMarket(fresh) {
+  if (mem.market && Date.now() - mem.marketAt < (fresh ? 30e3 : 300e3)) return mem.market;
   const m = new Map();
   try { for (const t of await getJson('https://starknet.impulse.avnu.fi/v1/tokens')) if (t.market?.currentPrice) m.set(norm(t.address), t.market.currentPrice); } catch {}
   mem.market = m; mem.marketAt = Date.now(); return m;
 }
-async function gecko(addrs) {
+async function gecko(addrs, force) { // fresh (Refresh button): prices at most ~30 s old
   const out = {}; let delayed = false;
-  let need = addrs.filter(a => { const c = mem.gecko[a]; if (c && Date.now() - c.at < 120e3) { out[a] = c; return false; } return true; });
+  let need = addrs.filter(a => { const c = mem.gecko[a]; if (c && Date.now() - c.at < (force ? 30e3 : 120e3)) { out[a] = c; return false; } return true; });
   if (need.length && RURL) { // shared across all server instances / visitors
     const [vals] = await redis(['MGET', ...need.map(a => 'pf:gk:' + a)]).catch(() => [[]]);
-    need = need.filter((a, i) => { const v = vals?.[i]; if (!v) return true; out[a] = mem.gecko[a] = JSON.parse(v); return false; });
+    need = need.filter((a, i) => { const v = vals?.[i] && JSON.parse(vals[i]); if (!v || (force && Date.now() - v.at > 30e3)) return true; out[a] = mem.gecko[a] = v; return false; });
   }
   const fresh = [];
   for (let i = 0; i < need.length; i += 30) {
@@ -153,18 +165,18 @@ module.exports = async (req, res) => {
   }
   if (!/^0x[0-9a-fA-F]{1,64}$/.test(raw)) return send(res, 400, { error: 'Enter a Starknet address (0x…)' });
   const who = norm(raw);
-  const hit = mem.result[who]; if (hit && Date.now() - hit.at < 45e3 && !q.get('fresh')) return send(res, 200, hit.data);
+  const hit = mem.result[who]; if (hit && Date.now() - hit.at < 150e3 && !q.get('fresh')) return send(res, 200, hit.data);
   try {
     if (!q.get('fresh')) { const [c] = await redis(['GET', 'pf:res:' + who]).catch(() => [null]); if (c) { const data = JSON.parse(c); mem.result[who] = { at: data.at, data }; return send(res, 200, data); } }
     // fresh scans are the expensive part (~3,000 RPC calls): cap them per visitor
     const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim() || 'anon';
     const [n] = await redis(['INCR', `pf:rl:${ip}:${Math.floor(Date.now() / 60e3)}`], ['EXPIRE', `pf:rl:${ip}:${Math.floor(Date.now() / 60e3)}`, 90]).catch(() => [0]);
     if (n > SCAN_LIMIT) return send(res, 429, { error: 'Too many scans in a minute, wait a moment and try again.' });
-    const [list, market, nf] = await Promise.all([tokenList(), avnuMarket(), nfts(who)]);
+    const [list, market, nf] = await Promise.all([tokenList(), avnuMarket(!!q.get('fresh')), nfts(who)]);
     const bal = await balances(who, list);
     const held = list.filter(t => bal.has(t.a));
     // GeckoTerminal allows ~30 calls/min: look up at most 90 tokens (verified first), the rest fall back to AVNU prices
-    const { map: gk, delayed } = await gecko([...held].sort((x, y) => y.v - x.v).slice(0, 90).map(t => t.a));
+    const { map: gk, delayed } = await gecko([...held].sort((x, y) => y.v - x.v).slice(0, 90).map(t => t.a), !!q.get('fresh'));
     const tokens = held.map(t => {
       const amount = Number(bal.get(t.a)) / 10 ** t.d, g = gk[t.a] || {}, price = g.price ?? market.get(t.a) ?? null;
       return { address: t.a, symbol: t.s, name: t.n, decimals: t.d, logo: t.l || g.img || '', verified: !!t.v, balance: amount, raw: bal.get(t.a).toString(), price, value: price != null ? amount * price : null, pool: g.pool || null, counted: price != null && (!!t.v || (g.pool?.liq || 0) >= 1000) };
@@ -172,7 +184,7 @@ module.exports = async (req, res) => {
     // totalUsd only counts verified tokens or ones with a real pool (spam guard)
     const data = { address: who, at: Date.now(), totalUsd: tokens.reduce((s, t) => s + (t.counted ? t.value : 0), 0), tokens, scanned: list.length, nfts: nf.list, nftNote: nf.note, pricesDelayed: delayed };
     mem.result[who] = { at: Date.now(), data };
-    if (!delayed) await redis(['SET', 'pf:res:' + who, JSON.stringify(data), 'EX', 60]).catch(() => {}); // don't share a scan with missing prices
+    if (!delayed) await redis(['SET', 'pf:res:' + who, JSON.stringify(data), 'EX', 180]).catch(() => {}); // don't share a scan with missing prices
     send(res, 200, data);
   } catch (e) {
     send(res, 502, { error: 'Could not read the wallet right now (' + e.message + ')' });

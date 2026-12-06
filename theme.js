@@ -42,7 +42,7 @@ document.addEventListener('click', function (e) {
 document.addEventListener('DOMContentLoaded', function () {
   var nav = document.querySelector('.topnav'); if (!nav || document.querySelector('.dock')) return;
   var path = location.pathname.replace(/\.html$/, '').replace(/\/$/, '') || '/';
-  var items = [['/', '🏠', 'Home'], ['/#chart', '📊', 'Chart'], null, ['/race', '🏁', 'Race'], ['/bonfire', '🔥', 'Bonfire']];
+  var items = [['/', '🏠', 'Home'], ['/#stats', '📈', 'Stats'], ['/#chart', '📊', 'Chart'], null, ['/bonfire', '🔥', 'Bonfire'], ['/portfolio', '💼', 'Portfolio'], ['https://t.me/starknet_degenz', '✈️', 'Telegram']];
   var dock = document.createElement('nav'); dock.className = 'dock'; dock.setAttribute('aria-label', 'Quick menu');
   items.forEach(function (it) {
     var a = document.createElement('a');
@@ -53,7 +53,7 @@ document.addEventListener('DOMContentLoaded', function () {
       // the page may set the real link after load: always use the top BUY button's current href
       a.addEventListener('pointerdown', function () { if (src) a.href = src.href; a.classList.remove('flip'); void a.offsetWidth; a.classList.add('flip'); if (navigator.vibrate) navigator.vibrate(18); });
     } else {
-      a.href = it[0]; a.innerHTML = '<span class="i">' + it[1] + '</span>' + it[2];
+      a.href = it[0]; if (/^https?:/.test(it[0])) { a.target = '_blank'; a.rel = 'noopener'; } a.innerHTML = '<span class="i">' + it[1] + '</span>' + it[2];
       var p = it[0].split('#')[0];
       if (p === path && !(it[0].indexOf('#') > 0)) a.className = 'on';
     }

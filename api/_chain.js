@@ -1,0 +1,178 @@
+// Onchain side of paid Degenz Kart tournaments (contracts/degenz_kart). Helper, not a Vercel function.
+//
+// Off unless these are set (locally they come from .env via server.js; on Vercel from its env settings):
+//   KART_NETWORK           sepolia | mainnet
+//   KART_TOURNAMENTS       DegenzTournaments contract address
+//   KART_KARTS             DegenzKarts contract address (optional: no kart NFTs without it)
+//   KART_RESULT_KEY        signs final rankings (holds no funds)
+//   KART_RELAYER_ADDRESS   the account that owns the contracts and is the karts minter: it creates events,
+//   KART_RELAYER_KEY       sends settle() and mints karts. It only pays gas; the pools never pass through it.
+//   KART_RPC               optional node URL
+//   KART_TOKEN             optional entry-fee token (default STRK)
+//
+// Uses starknet.js 11 (package alias `starknet11`): current nodes need RPC 0.9+ transactions. The site's sign-in
+// keeps starknet 6.24.1.
+// loaded with import(): starknet 11's dependencies are ES modules, which older Node can't require()
+let SN = null;
+const sn = async () => (SN ||= await import('starknet11'));
+const { signResult, logsHash, CHAINS } = require('../tools/kart-result-sign.js');
+
+const NET = process.env.KART_NETWORK;
+const T = process.env.KART_TOURNAMENTS, K = process.env.KART_KARTS;
+const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
+const TOKEN = process.env.KART_TOKEN || STRK;
+const RPC = process.env.KART_RPC || (NET === 'mainnet' ? 'https://starknet-mainnet-rpc.publicnode.com' : 'https://starknet-sepolia-rpc.publicnode.com');
+const EXPLORER = NET === 'mainnet' ? 'https://voyager.online/' : 'https://sepolia.voyager.online/';
+const enabled = !!(CHAINS[NET] && T && process.env.KART_RESULT_KEY && process.env.KART_RELAYER_ADDRESS && process.env.KART_RELAYER_KEY);
+// first block to scan for this contract's events (its deploy block): scanning from 0 takes ~20 s
+const FROM_BLOCK = +(process.env.KART_FROM_BLOCK || 0);
+const KART_TYPES = ['degenz', 'slay', 'brother', 'launchy', 'schizodio', 'alf'];
+
+let provider, relayer;
+const p = async () => (provider ||= new (await sn()).RpcProvider({ nodeUrl: RPC }));
+const r = async () => (relayer ||= new (await sn()).Account({ provider: await p(), address: process.env.KART_RELAYER_ADDRESS, signer: process.env.KART_RELAYER_KEY }));
+const hex = x => '0x' + BigInt(x).toString(16);
+const view = async (contract, entrypoint, calldata = []) => (await (await p()).callContract({ contractAddress: contract, entrypoint, calldata })).map(x => BigInt(x));
+
+async function send(calls) {
+  const tx = await (await r()).execute(calls);
+  const rec = await (await p()).waitForTransaction(tx.transaction_hash);
+  if (rec.execution_status && rec.execution_status !== 'SUCCEEDED') throw new Error('reverted: ' + (rec.revert_reason || '').slice(0, 200));
+  return { tx: tx.transaction_hash, rec };
+}
+
+const shortStr = s => '0x' + Buffer.from(String(s)).toString('hex');
+/** Cairo ByteArray from a string: [full 31-byte words…], pending word, pending length */
+function byteArray(str) {
+  const b = Buffer.from(String(str), 'utf8'), words = [];
+  let i = 0; for (; i + 31 <= b.length; i += 31) words.push('0x' + b.subarray(i, i + 31).toString('hex'));
+  const rest = b.subarray(i);
+  return [String(words.length), ...words, rest.length ? '0x' + rest.toString('hex') : '0x0', String(rest.length)];
+}
+function readByteArray(felts) {
+  const n = Number(felts[0]), parts = [];
+  for (let i = 1; i <= n; i++) parts.push(Buffer.from(BigInt(felts[i]).toString(16).padStart(62, '0'), 'hex'));
+  const len = Number(felts[n + 2] || 0); if (len) parts.push(Buffer.from(BigInt(felts[n + 1]).toString(16).padStart(len * 2, '0'), 'hex'));
+  return Buffer.concat(parts).toString('utf8');
+}
+/** create_event onchain; returns { id, tx }. fee in token base units (wei). race: { title, map, mode: 'race'|'arena', length, creator } */
+async function createEvent(feeWei, maxPlayers, startMs, race) {
+  const { CallData, cairo, hash } = await sn();
+  const calldata = [...CallData.compile([TOKEN, cairo.uint256(BigInt(feeWei)), maxPlayers, Math.floor(startMs / 1000)]), ...byteArray(String(race.title).slice(0, 64)), shortStr(race.map), race.mode === 'arena' ? '1' : '0', String(race.length), race.creator];
+  const { tx, rec } = await send([{ contractAddress: T, entrypoint: 'create_event', calldata }]);
+  const sel = BigInt(hash.getSelectorFromName('EventCreated'));
+  const ev = (rec.events || []).find(e => BigInt(e.from_address) === BigInt(T) && BigInt(e.keys?.[0] || 0) === sel);
+  const id = ev ? Number(BigInt(ev.keys[1])) : Number((await view(T, 'event_count'))[0]);
+  return { id, tx };
+}
+
+/** { players, pool (wei string), status } of an onchain event */
+async function eventInfo(id) {
+  const v = await view(T, 'event', [id]);
+  // EventInfo: token, fee.low, fee.high, max_players, start_time, players, pool.low, pool.high, status (enum index)
+  return { players: Number(v[5]), pool: String(v[6] + (v[7] << 128n)), status: ['none', 'open', 'settled', 'cancelled'][Number(v[8])] || 'none' };
+}
+
+const hasJoined = async (id, wallet) => (await view(T, 'has_joined', [id, wallet]))[0] === 1n;
+
+/** sign the ranking (with each player's verified time in ms and the run logs' commitment) and settle */
+async function settle(id, ranking, times, logs) {
+  const { CallData } = await sn();
+  const lh = logsHash(logs);
+  const s = signResult(process.env.KART_RESULT_KEY, CHAINS[NET], T, id, ranking, times, lh);
+  const { tx } = await send([{ contractAddress: T, entrypoint: 'settle', calldata: CallData.compile([id, ranking.length, ...ranking, times.length, ...times, lh, s.r, s.s]) }]);
+  return { tx, logsHash: lh };
+}
+
+/** Every onchain event this wallet joined, newest first, read from the contract (nothing here expires):
+ *  { id, status, fee, pool, players, start, refunded, refundable, won, place } */
+async function myEvents(wallet, limit = 150) {
+  const { hash } = await sn();
+  const count = Number((await view(T, 'event_count'))[0]), ids = [];
+  for (let id = count; id >= 1 && ids.length < limit; id--) ids.push(id);
+  const joined = await Promise.all(ids.map(id => hasJoined(id, wallet).catch(() => false)));
+  const mine = ids.filter((_, i) => joined[i]);
+  // winnings: the contract's Paid events (keys: selector, event id, player)
+  const won = {};
+  try {
+    const prov = await p(), sel = hash.getSelectorFromName('Paid');
+    let token;
+    do {
+      const r = await prov.getEvents({ address: T, keys: [[sel], [], [hex(wallet)]], from_block: { block_number: FROM_BLOCK }, to_block: 'latest', chunk_size: 500, continuation_token: token });
+      for (const e of r.events || []) { const id = Number(BigInt(e.keys[1])); won[id] = { amount: String(BigInt(e.data[1]) + (BigInt(e.data[2]) << 128n)), place: Number(BigInt(e.data[0])), tx: e.transaction_hash }; }
+      token = r.continuation_token;
+    } while (token);
+  } catch {}
+  const now = Math.floor(Date.now() / 1000);
+  return Promise.all(mine.map(async id => {
+    const v = await view(T, 'event', [id]);
+    const fee = String(v[1] + (v[2] << 128n)), start = Number(v[4]);
+    const status = ['none', 'open', 'settled', 'cancelled'][Number(v[8])] || 'none';
+    const refunded = (await view(T, 'has_refunded', [id, wallet]))[0] === 1n;
+    let title = ''; try { title = readByteArray(await view(T, 'title', [id])); } catch {}
+    const map = v[9] ? Buffer.from(v[9].toString(16), 'hex').toString('ascii') : '';
+    const expired = status === 'open' && now > start + 7 * 86400;
+    return { id, title, map, mode: Number(v[10]) ? 'arena' : 'race', length: Number(v[11]), creator: hex(v[12] || 0n), status: expired ? 'expired' : status, fee, players: Number(v[5]), pool: String(v[6] + (v[7] << 128n)), start: start * 1000, refunded, refundable: (status === 'cancelled' || expired) && !refunded && BigInt(fee) > 0n, won: won[id] || null };
+  }));
+}
+
+/** all contract events of one kind (by name), every page */
+async function logsOf(name, keys = []) {
+  const { hash } = await sn(); const prov = await p(), out = [];
+  let token;
+  do {
+    const r = await prov.getEvents({ address: T, keys: [[hash.getSelectorFromName(name)], ...keys], from_block: { block_number: FROM_BLOCK }, to_block: 'latest', chunk_size: 500, continuation_token: token });
+    out.push(...(r.events || [])); token = r.continuation_token;
+  } while (token);
+  return out;
+}
+
+/** wallets registered (paid) for an event, in join order, from its Joined events */
+async function entrants(id) {
+  return (await logsOf('Joined', [['0x' + BigInt(id).toString(16)]])).map(e => hex(BigInt(e.keys[2])));
+}
+
+/** Every finished paid tournament, newest first, from the contract alone:
+ *  { id, title, map, mode, length, creator, start, fee, players, pool, settleTx, podium: [{ wallet, time, amount }] } */
+async function results(limit = 60) {
+  const [settled, paid] = await Promise.all([logsOf('Settled'), logsOf('Paid')]);
+  const won = {};
+  for (const e of paid) { const id = Number(BigInt(e.keys[1])); (won[id] ||= {})[BigInt(e.keys[2]).toString(16)] = String(BigInt(e.data[1]) + (BigInt(e.data[2]) << 128n)); }
+  const rows = settled.map(e => {
+    // Settled data: ranking (len, ...), times (len, ...), logs_hash
+    const d = e.data.map(x => BigInt(x)), n = Number(d[0]), ranking = d.slice(1, 1 + n), m = Number(d[1 + n]), times = d.slice(2 + n, 2 + n + m);
+    return { id: Number(BigInt(e.keys[1])), settleTx: e.transaction_hash, ranking, times, logsHash: hex(d[2 + n + m] || 0n) };
+  }).sort((a, b) => b.id - a.id).slice(0, limit);
+  return Promise.all(rows.map(async r => {
+    const v = await view(T, 'event', [r.id]);
+    let title = ''; try { title = readByteArray(await view(T, 'title', [r.id])); } catch {}
+    const w = won[r.id] || {};
+    return {
+      id: r.id, title, map: v[9] ? Buffer.from(v[9].toString(16), 'hex').toString('ascii') : '', mode: Number(v[10]) ? 'arena' : 'race', length: Number(v[11]), creator: hex(v[12] || 0n),
+      start: Number(v[4]) * 1000, fee: String(v[1] + (v[2] << 128n)), players: Number(v[5]), pool: String((v[1] + (v[2] << 128n)) * v[5]), settleTx: r.settleTx, logsHash: r.logsHash,
+      podium: r.ranking.map((a, i) => ({ wallet: hex(a), time: Number(r.times[i] || 0n), amount: w[a.toString(16)] || '0' })),
+    };
+  }));
+}
+
+/** the call a player's wallet sends to take their entry back from a cancelled or expired event */
+const refundCall = id => [{ contract_address: T, entry_point: 'claim_refund', calldata: ['0x' + BigInt(id).toString(16)] }];
+
+async function cancel(id) { return (await send([{ contractAddress: T, entrypoint: 'cancel', calldata: [id] }])).tx; }
+
+/** mint a kart to a winner; the type comes from the event id so it's fixed per event. */
+async function mintKart(to, seed) {
+  if (!K) return null;
+  const { CallData, hash } = await sn();
+  const type = KART_TYPES[Number(BigInt(hash.starknetKeccak(String(seed))) % BigInt(KART_TYPES.length))];
+  const { tx } = await send([{ contractAddress: K, entrypoint: 'mint', calldata: CallData.compile([to, '0x' + Buffer.from(type).toString('hex'), 0]) }]);
+  return { tx, type };
+}
+
+/** the two calls a player's wallet sends to pay the fee and join */
+const joinCalls = async (id, feeWei) => { const { CallData, cairo, num } = await sn(); return [
+  { contract_address: TOKEN, entry_point: 'approve', calldata: CallData.compile([T, cairo.uint256(BigInt(feeWei))]).map(x => num.toHex(x)) },
+  { contract_address: T, entry_point: 'join', calldata: [num.toHex(id)] },
+]; };
+
+module.exports = { enabled, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };

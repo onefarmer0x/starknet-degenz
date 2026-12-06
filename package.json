@@ -4,6 +4,10 @@
   "description": "Server functions for starknetdegenz.fun (portfolio wallet sign-in needs starknet.js to check SNIP-12 signatures)",
   "dependencies": {
     "@vercel/og": "^0.6.8",
-    "starknet": "6.24.1"
+    "starknet": "6.24.1",
+    "starknet11": "npm:starknet@11.3.0"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }
