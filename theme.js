@@ -42,7 +42,7 @@ document.addEventListener('click', function (e) {
 document.addEventListener('DOMContentLoaded', function () {
   var nav = document.querySelector('.topnav'); if (!nav || document.querySelector('.dock')) return;
   var path = location.pathname.replace(/\.html$/, '').replace(/\/$/, '') || '/';
-  var items = [['/', '🏠', 'Home'], ['/#stats', '📈', 'Stats'], ['/#chart', '📊', 'Chart'], null, ['/bonfire', '🔥', 'Bonfire'], ['/portfolio', '💼', 'Portfolio'], ['https://t.me/starknet_degenz', '✈️', 'Telegram']];
+  var items = [['/', '🏠', 'Home'], ['/#stats', '📈', 'Stats'], ['/#chart', '📊', 'Chart'], null, ['/bonfire', '🔥', 'Bonfire'], ['/portfolio', '💼', 'Portfolio'], ['https://t.me/starknet_degenz', '<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" style="display:block"><circle cx="12" cy="12" r="12" fill="#229ED9"/><path fill="#fff" d="M5.4 11.8l10.9-4.2c.5-.2 1 .1.8.9l-1.9 8.8c-.1.6-.5.8-1 .5l-2.8-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.2-.9z"/></svg>', 'Telegram']];
   var dock = document.createElement('nav'); dock.className = 'dock'; dock.setAttribute('aria-label', 'Quick menu');
   items.forEach(function (it) {
     var a = document.createElement('a');
