@@ -512,6 +512,8 @@ html #scrTitle { display: grid; grid-template-columns: 1fr; grid-template-rows: 
 .start-card .btn.play::before { border-left-width: 26px; border-top-width: 17px; border-bottom-width: 17px; }
 .start-card .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .start-card .row2 > .btn { min-width: 0; }
+.start-card .btn.gotd { font-size: 22px; padding: 6px 12px; background: linear-gradient(180deg, #d9d2ff, #a99cf0); }
+.start-card .gotdline { margin: -6px 0 0; text-align: center; font: 700 clamp(11px, 3.3vw, 13px) var(--ui); color: #fff; opacity: 0.88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .start-card .minirow { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; } .start-card .minirow .btn { font-size: 16px; padding: 5px 10px; }
 /* button labels never break onto two lines: a long one moves whole to the next row instead */
 .start-card .btn { white-space: nowrap; } .start-card .row2 > .btn { font-size: 19px; padding-left: 6px; padding-right: 6px; }
@@ -557,6 +559,8 @@ html .maps-head b { font-size: 22px; }
     <button class="btn yellow play" id="btnPlay" type="button">RACE</button>
     <button class="btn openrooms" id="btnOpenRooms" type="button">👥 Play with friends <small id="openCount"></small></button>
     <div class="row2"><button class="btn openrooms" id="btnEvents" type="button">🏆 Tournaments <small id="evCount"></small></button><button class="btn openrooms" id="btnMW" type="button">⚔️ Meme Wars</button></div>
+    <button class="btn gotd" id="btnGotd" type="button">👻 Ghost of the Day</button>
+    <p class="gotdline" id="gotdLine">Loading today's ghost…</p>
     <div class="minirow"><button class="btn small" id="btnRecords" type="button" aria-expanded="false">📊 Records</button><button class="btn small" id="btnArsenal" type="button">🔫 Arsenal</button><button class="btn small" id="btnMWBoard" type="button" title="This week's Meme Wars standings">⚔️ Meme Wars Standings</button></div>
     <div class="recs" id="recs" hidden>
       <div class="world" id="xpBoard"><h4 style="display:flex;align-items:center;gap:8px">⭐ XP leaders <select class="xpsel" id="xpMap" aria-label="XP leaderboard map"></select></h4><div class="empty">Loading…</div></div>
@@ -768,6 +772,7 @@ html .maps-head b { font-size: 22px; }
     </div>
     <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
       <button class="btn yellow" id="btnAgain" type="button">Play again</button>
+      <button class="btn green" id="btnGotdShare" type="button" hidden>👻 Share my ghost time</button>
       <button class="btn" id="btnShare" type="button">Share on 𝕏</button>
       <button class="btn yellow" id="btnEvShare" type="button" hidden>🏆 Share results</button>
       <button class="btn" id="btnDoneQuit" type="button">Menu</button>
@@ -2947,10 +2952,10 @@ const tmp = new THREE.Vector3();
 // server can replay the run with the same file (api/_kartverify.js) and trust only its own result. Ranked rules: no
 // item pickups and nothing outside the sim moves your kart (spins, rams), because the replay can't see those.
 // The canonical map data is /kart-maps.json (the same file the server reads), fetched in the background.
-let SIM_MAPS = null, simMap = null, mwRace = null; // mwRace: the Meme Wars run in progress ({ coin })
+let SIM_MAPS = null, simMap = null, mwRace = null, gotdRace = null, againFn = null; // mwRace: the Meme Wars run in progress ({ coin })
 const simMapsLoad = () => SIM_MAPS ? Promise.resolve(SIM_MAPS) : fetch('/kart-maps.json').then(r => r.json()).then(j => (SIM_MAPS = j)).catch(() => null);
 simMapsLoad(); // ~300 KB, cached; needed before a ranked race starts
-const rankedRace = () => mode === 'race' && !!window.KartSim && (!!mwRace || (net?.event && evCur) || new URLSearchParams(location.search).has('ranked'));
+const rankedRace = () => mode === 'race' && !!window.KartSim && (!!mwRace || !!gotdRace || (net?.event && evCur) || new URLSearchParams(location.search).has('ranked'));
 // Ranked physics is pinned (KartSim.RANKED): full speed, desktop off-road cap, no rocket start, roster drivers only.
 // The attempt ({ token, seed }) comes from the server before the start (window.__kartAttempt); its seed nudges the
 // start so only a run driven live matches the server's replay. Returns why it can't, or '' when attached.
@@ -2980,7 +2985,7 @@ function simDrive(k, throttle, brake, steer, wantDrift) {
   if (s.lap !== lap0) { const up = s.lap > lap0; k.lap = s.lap; if (up) onLap(k); }
   k.progress = k.lap * N + k.idx;
   ghostsStep();
-  if (k.lap >= LAPS && L.finishSteps == null) { L.finishSteps = s.f; ghostSavePB(k); if (mwRace && k === ME()) mwSubmit(); }
+  if (k.lap >= LAPS && L.finishSteps == null) { L.finishSteps = s.f; ghostSavePB(k); if (mwRace && k === ME()) mwSubmit(); if (gotdRace && k === ME()) gotdSubmit(); }
   return k.drifting ? k.driftDir * (0.75 + 0.55 * (steer * k.driftDir + 1) / 2) : steer;
 }
 // the run log for the server (evSelfReport sends this): null when your kart isn't sim-driven this race
@@ -4132,7 +4137,7 @@ function startGame(opts = {}) {
   battleLog.length = 0; $('hLogList').innerHTML = '';
   // ranked: after the battle log is cleared, so its notes (unranked reason, ghosts) stay visible
   if (rankedRace()) { const me = karts[meIdx]; if (me && !me.remote) { const why = simAttach(me, roster.length - 1 - meIdx); if (why) logEvent('⚠️ ' + why + ': this race is unranked for you'); } }
-  logEvent(mode === 'arena' ? `${MAPS_BY[curMap].icon} ${mapName(curMap)}: ${karts.length} karts, ${matchLen / 60} min` : `${MAPS_BY[curMap].icon} ${mapName(curMap)}: ${karts.length} karts, ${LAPS} lap${LAPS > 1 ? 's' : ''}`);
+  logEvent(mode === 'arena' ? `${MAPS_BY[curMap].icon} ${mapName(curMap)}: ${karts.length} karts, ${matchLen / 60} min` : `${MAPS_BY[curMap].icon} ${mapName(curMap)}: ${karts.length} kart${karts.length > 1 ? 's' : ''}, ${LAPS} lap${LAPS > 1 ? 's' : ''}`);
   if (net) logEvent(`🎮 Room ${net.code}: ${karts.filter(k => k.human).length} player${karts.filter(k => k.human).length > 1 ? 's' : ''}`);
   $('btnInvite').hidden = !net; chatHudUi();
   $('btnRestart').hidden = isClient();
@@ -4350,7 +4355,7 @@ function show(which) {
   // Meme Wars has its own share page (/memewars, with its own preview image): keep that in the address bar while it's open
   if (which === 'scrMW') { if (location.pathname !== '/memewars') history.replaceState(null, '', '/memewars'); }
   else if (location.pathname === '/memewars') history.replaceState(null, '', '/race');
-  if (which === 'scrTitle' && typeof mwLeader === 'function') setTimeout(mwLeader); // the Standings button shows this week's leader
+  if (which === 'scrTitle' && typeof mwLeader === 'function') setTimeout(() => { mwLeader(); gotdLoad(); }); // the Standings button shows this week's leader
 }
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function renderLobby() {
@@ -4625,10 +4630,69 @@ async function mwOpen() {
     ${roster ? '' : '<p class="addnote">Ranked runs use the roster drivers: pick one in Driver first (your coin still gets the points).</p>'}
     ${me.points ? '' : '<button class="btn small" type="button" data-mwchange>Change coin</button>'}`;
 }
+// ---------- Ghost of the Day (api/memewars.js ?gotd): one map a day, today's fastest verified run is everyone's ghost ----------
+// A ranked run: pinned physics, roster drivers, no items (the server replays the inputs), just you against the ghost.
+// Signed out you can still race it as practice; signing in posts the time.
+let GD = null;
+async function gotdLoad() { try { GD = await (await fetch('/api/memewars?gotd=1', { cache: 'no-store' })).json(); } catch { GD = null; } gotdLineUi(); }
+function gotdLineUi() {
+  const el = $('gotdLine'); if (!el) return;
+  if (!GD?.day) { el.textContent = 'Ghost of the Day is offline right now.'; return; }
+  const lead = GD.top?.[0], ms = Math.max(0, GD.day.to - Date.now()), left = ms >= 3600000 ? Math.floor(ms / 3600000) + 'h' : Math.ceil(ms / 60000) + 'm';
+  el.textContent = `${GD.day.mapName} · ${lead ? `👑 ${lead.name} ${fmtT(lead.ms / 1000)}` : 'no ghost yet'} · ⏳ ${left}`;
+  if (GD.day.to <= Date.now()) gotdLoad(); // midnight UTC passed: a new day
+}
+setInterval(() => { if (screenNow === 'scrTitle') gotdLineUi(); }, 30000);
+gotdLoad(); // the title line on first load
+function gotdEnd() { if (gotdRace) { gotdRace = null; window.__kartGhosts = null; } }
+async function gotdStart() {
+  const d = driverOf(cfg.driver); if (d.custom) return toast('Ghost of the Day uses the roster drivers: pick one in Driver first.');
+  $('btnGotd').disabled = true;
+  try {
+    if (!SIM_MAPS) await simMapsLoad();
+    await gotdLoad(); if (!GD?.day) return toast('Ghost of the Day is offline right now.');
+    const gh = await fetch('/api/memewars?gotd=ghost', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+    let att = null;
+    if (window.DegenzAccount?.address) { const { ok, j } = await mwPost({ gotd: 'attempt' }); if (ok) att = { token: j.token, seed: j.seed }; else toast((j.error || 'Could not start a ranked run') + ': racing as practice.'); }
+    const practice = !att;
+    window.__kartAttempt = att || { token: null, seed: (Math.random() * 2 ** 32) >>> 0 };
+    window.__kartGhosts = gh?.ghost ? [{ name: '👻 ' + gh.ghost.name, log: gh.ghost.log, seed: gh.ghost.seed }] : [];
+    gotdRace = { map: GD.day.map, mapName: GD.day.mapName, practice, ghostMs: gh?.ghost?.ms ?? null, ghostName: gh?.ghost?.name || '' };
+    againFn = gotdStart; cfg.mode = 'race'; mode = 'race'; curMap = GD.day.map;
+    startGame({ map: GD.day.map, laps: GD.day.laps, roster: soloRoster().slice(0, 1) }); // you and the ghost, no bots
+    logEvent(gh?.ghost ? `👻 Ghost of the Day: ${gh.ghost.name} set ${fmtT(gh.ghost.ms / 1000)}. Beat it!` : '👻 No ghost yet today: your time becomes the ghost', 'pick');
+    if (practice) logEvent(window.DegenzAccount?.address ? '🏁 Practice run: not posted' : '🔑 Practice run: sign in to post your time and become the ghost');
+  } finally { $('btnGotd').disabled = false; }
+}
+async function gotdSubmit() {
+  const g = gotdRace, run = window.__kartRunLog?.(); gotdEnd(); if (window.__kartAttempt) window.__kartAttempt.used = true;
+  if (!g || !run?.finishSteps) return;
+  const ms = Math.round(run.finishSteps * 1000 / KartSim.HZ), t = fmtT(ms / 1000);
+  if (g.practice) {
+    const msg = g.ghostMs == null ? `👻 Practice: ${t}` : ms < g.ghostMs ? `👻 Practice: ${t}, faster than the ghost! Sign in to make it count` : `👻 Practice: ${t} (ghost ${fmtT(g.ghostMs / 1000)})`;
+    logEvent(msg); toast(msg); return;
+  }
+  const { ok, j } = await mwPost({ gotd: 'run', run, name: myName() });
+  if (!ok) { logEvent('⚠️ Ghost of the Day: ' + (j.error || 'run not counted')); toast(j.error || 'Run not counted.'); return; }
+  if (!j.finished) return;
+  const tt = fmtT(j.timeMs / 1000);
+  const msg = j.beatGhost ? `👻 YOU BEAT THE GHOST OF THE DAY: ${tt}, #1 today!` : j.leader ? `👑 ${tt}: you're the Ghost of the Day` : `👻 ${tt} · #${j.rank} today${j.best ? ' (your best)' : ''}${j.ghostMs ? ` · ghost ${fmtT(j.ghostMs / 1000)}` : ''}`;
+  logEvent(msg, j.leader ? 'kill' : 'pick'); toast(msg); if (j.beatGhost || j.leader) banner(j.beatGhost ? '👻 GHOST BEATEN!' : '👑 NEW GHOST!', 2.4);
+  if (j.leader) { gotdShareText = `${j.beatGhost ? 'I beat the Ghost of the Day' : "I'm the Ghost of the Day"} 👻 in Degenz Kart: ${tt} on ${g.mapName}. Can you beat mine? https://www.starknetdegenz.fun/race?gotd`; $('btnGotdShare').hidden = false; }
+  gotdLoad();
+}
+let gotdShareText = '';
+$('btnGotd').addEventListener('click', () => { initAudio(); gotdStart(); });
+$('btnGotdShare').addEventListener('click', async () => {
+  if (navigator.share) { try { await navigator.share({ text: gotdShareText }); return; } catch {} }
+  try { await navigator.clipboard.writeText(gotdShareText); toast('Copied. Paste it anywhere'); } catch {}
+  window.open('https://x.com/intent/post?text=' + encodeURIComponent(gotdShareText), '_blank', 'noopener');
+});
+
 async function mwRaceStart() {
   if (!SIM_MAPS) await simMapsLoad();
   const { ok, j } = await mwPost({ attempt: 1 }); if (!ok) return toast(j.error || 'Could not start a Meme Wars run.');
-  window.__kartAttempt = { token: j.token, seed: j.seed }; mwRace = { map: j.map };
+  window.__kartAttempt = { token: j.token, seed: j.seed }; mwRace = { map: j.map }; againFn = mwRaceStart;
   cfg.map = j.map; cfg.mode = 'race'; curMap = j.map; mode = 'race';
   startGame({ map: j.map, laps: j.laps });
 }
@@ -4787,7 +4851,7 @@ $('btnCreate').addEventListener('click', () => { initAudio(); createRoom(); });
 $('btnJoinGo').addEventListener('click', () => joinRoom($('joinCode').value));
 $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom($('joinCode').value); });
 $('maps').addEventListener('click', e => {
-  const b = e.target.closest('.map'); if (!b) return; mwRace = null;
+  const b = e.target.closest('.map'); if (!b) return; mwRace = null; gotdEnd(); againFn = null;
   cfg.map = b.dataset.map; cfg.mode = MAPS_BY[cfg.map].world; curMap = cfg.map; mode = cfg.mode; saveCfg(); setWorld(); renderMaps(); loadWorld();
   if (mapCtx === 'room') { renderRoom(); broadcast(lobbyInfo()); show('scrRoom'); }
   else startGame();
@@ -4813,7 +4877,7 @@ $('btnShare').addEventListener('click', () => {
   const text = md === 'race' ? `I finished ${th} of ${order.length}${me.finished ? ` in ${fmtT(me.finishTime).slice(0, -1)}` : ''} on ${mapName(map)} in Degenz Kart 🏎️🔥${bonus.best > 1 ? ` (x${bonus.best} combo)` : ''} Beat me 👇` : `${me.kills} kills, ${th} place in the Degenz Kart arena 💥${bonus.best > 1 ? ` x${bonus.best} combo!` : ''} Beat me 👇`;
   window.open('https://x.com/intent/post?text=' + encodeURIComponent(text + ' @StarknetDegenz') + '&url=' + encodeURIComponent('https://www.starknetdegenz.fun/race'), '_blank', 'noopener');
 });
-$('btnAgain').addEventListener('click', () => { if (net?.host) hostStart(); else if (!net) startGame(); });
+$('btnAgain').addEventListener('click', () => { $('btnGotdShare').hidden = true; if (net?.host) hostStart(); else if (!net) (againFn || startGame)(); });
 $('btnDoneQuit').addEventListener('click', () => quitGame(net ? 'room' : 'title'));
 $('btnPause').addEventListener('click', togglePause);
 $('btnResume').addEventListener('click', resume);
@@ -4832,7 +4896,7 @@ function resume() { if (state.startsWith('paused:')) state = state.slice(7); sho
 // leave the current game and clean the world up
 function quitGame(to) {
   state = 'title';
-  karts.forEach(k => scene.remove(k.m)); karts = []; meIdx = 0; ghostsClear(); skidClear(); mwRace = null;
+  karts.forEach(k => scene.remove(k.m)); karts = []; meIdx = 0; ghostsClear(); skidClear(); mwRace = null; gotdEnd(); $('btnGotdShare').hidden = true;
   [...hazards, ...projectiles, ...fx].forEach(h => scene.remove(h.m)); hazards.length = projectiles.length = fx.length = 0; flashPool.forEach(L => { L.intensity = 0; });
   clearNetMeshes();
   if (audio) audio.g.gain.value = 0;
@@ -5059,6 +5123,7 @@ window.__kart = { tick: (secs, dt = 1 / 60) => { for (let t = 0; t < secs; t += 
 setWorld(); renderLobby(); renderSettings(); applyGfx();
 // invite links: ?room=CODE opens the join screen straight away
 if (new URLSearchParams(location.search).has('tournaments')) setTimeout(() => $('btnEvents').click(), 300); // from the game hub
+if (new URLSearchParams(location.search).has('gotd')) setTimeout(() => $('btnGotd').click(), 300); // share link /race?gotd
 if (new URLSearchParams(location.search).has('memewars')) setTimeout(() => $('btnMW').click(), 300); // share link /race?memewars
 { const t = new URLSearchParams(location.search).get('t'); if (t && /^[A-Za-z2-9]{6}$/.test(t)) setTimeout(() => evOpen(t.toUpperCase()), 300); }
 { const q = new URLSearchParams(location.search).get('room'); if (q) { show('scrJoin'); $('joinCode').value = q.toUpperCase(); setTimeout(() => joinRoom(q), 300); } }
