@@ -1,0 +1,19 @@
+/* shared look for the share cards (1200 x 630): the site's dark theme. Render with tools/og/render.sh */
+@font-face { font-family: Anton; src: url(/api/_fonts/anton-400.woff); }
+@font-face { font-family: Archivo; font-weight: 500; src: url(/api/_fonts/archivo-500.woff); }
+@font-face { font-family: Archivo; font-weight: 700; src: url(/api/_fonts/archivo-700.woff); }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 1200px; height: 630px; overflow: hidden; background: #070506; color: #ece4dc; font-family: Archivo, Arial, sans-serif; }
+.card { position: relative; width: 1200px; height: 630px; overflow: hidden; background: radial-gradient(60% 80% at 78% 45%, #2a0c0d 0%, #120708 45%, #070506 75%); }
+.grain::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(255,255,255,0.018) 0 1px, transparent 1px 3px); pointer-events: none; }
+.title { font-family: Anton, Impact, sans-serif; font-weight: 400; line-height: 0.9; letter-spacing: 0.01em; color: #ece4dc; text-shadow: 0 0 40px rgba(255, 43, 43, 0.45), 5px 0 0 rgba(255, 43, 43, 0.6); }
+.title em { font-style: normal; color: #ff2b2b; text-shadow: 0 0 40px rgba(255, 43, 43, 0.6); }
+.kicker { font: 700 20px Archivo, sans-serif; letter-spacing: 0.42em; text-transform: uppercase; color: #8f8079; }
+.chips { display: flex; gap: 12px; }
+.chip { white-space: nowrap; font: 700 19px Archivo, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; padding: 11px 18px; border: 2px solid #3a2224; color: #ece4dc; background: rgba(20, 10, 11, 0.85); }
+.chip.hot { background: #ff2b2b; border-color: #ff2b2b; color: #fff; box-shadow: 0 0 24px rgba(255, 43, 43, 0.5); }
+.logo { position: absolute; display: flex; align-items: center; gap: 12px; font: 400 30px Anton, sans-serif; letter-spacing: 0.04em; }
+.logo img { width: 46px; height: 46px; border-radius: 10px; }
+.strip { position: absolute; left: -20px; right: -20px; bottom: 0; height: 58px; background: #ff2b2b; color: #120708; display: flex; align-items: center; gap: 34px; white-space: nowrap; font: 400 28px Anton, sans-serif; letter-spacing: 0.06em; padding-left: 40px; box-shadow: 0 0 40px rgba(255, 43, 43, 0.45); }
+.strip i { font-style: normal; opacity: 0.55; }
+.url { font: 700 20px Archivo, sans-serif; letter-spacing: 0.14em; color: #ece4dc; }

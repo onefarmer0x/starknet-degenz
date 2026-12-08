@@ -40,7 +40,7 @@ const mem = globalThis.__pfauth || (globalThis.__pfauth = { kv: new Map() }); //
 const REG = 24 * 3600000; // paid registration opens 24h before the start (or at creation) and closes at the start
 const MIN = 60000, DOORS = 10 * MIN, GRACE = 15 * MIN, KEEP = 7 * 86400000, MAX_AHEAD = 30 * 86400000, PER_WALLET = 3;
 const MAPS = {
-  bonfire: ['race', 'Bonfire Bay'], night: ['race', 'Night Rally'], halloween: ['race', 'Pumpkin Pass'], chain: ['race', 'Block Runner'], quantum: ['race', 'Quantum Loop'],
+  bonfire: ['race', 'Bonfire Bay'], night: ['race', 'Night Rally'], halloween: ['race', 'Pumpkin Pass'], chain: ['race', 'Block Runner'], quantum: ['race', 'Quantum Loop'], frost: ['race', 'Frostbite Pass'], canyon: ['race', 'Canyon Eight'], moon: ['race', 'Moon Speedway'],
   pit: ['arena', 'The Pit'], degenz: ['arena', 'Degen Plaza'], stack: ['arena', 'Sky Stack'], maze: ['arena', 'Rug Maze'],
 };
 
@@ -60,6 +60,10 @@ async function kv(...cmds) {
     if (c === 'ZRANGEBYSCORE') { const z = m.get(k) || new Map(); return [...z].filter(([, s]) => s >= +a[0]).sort((x, y) => x[1] - y[1]).map(([v]) => v); }
     if (c === 'ZREM') { m.get(k)?.delete(a[0]); return 1; }
     if (c === 'MGET') return [k, ...a].map(x => m.get(x) ?? null);
+    if (c === 'INCR') { const v = (+m.get(k) || 0) + 1; m.set(k, String(v)); return v; }
+    if (c === 'HSETNX') { const h = m.get(k) || new Map(); if (h.has(a[0])) return 0; h.set(a[0], a[1]); m.set(k, h); return 1; }
+    if (c === 'HGETALL') { const h = m.get(k); return h instanceof Map ? [...h].flat() : []; }
+    if (c === 'PEXPIRE' || c === 'ZRANGE') return c === 'ZRANGE' ? [] : 1;
     return null;
   });
   const r = await fetch(RURL + '/pipeline', { method: 'POST', headers: { authorization: 'Bearer ' + RTOK, 'content-type': 'application/json' }, body: JSON.stringify(cmds) });
@@ -87,23 +91,60 @@ async function fastestBelievable(e) {
 }
 function statusOf(e, now = Date.now()) {
   if (e.cancelled) return 'cancelled';
-  if (e.results) return 'finished';
+  if (e.results || e.chain?.settleTx) return 'finished';
   if (now < e.at - DOORS) return 'scheduled';
   if (now <= e.at + GRACE) return 'open';
   return 'expired';
 }
-async function load(id) { const [raw] = await kv(['GET', 'ev:' + id]); return raw ? JSON.parse(raw) : null; }
-const save = e => kv(['SET', 'ev:' + e.id, JSON.stringify(e), 'PX', String(Math.max(MIN, e.at + KEEP - Date.now()))]);
+// reports live in their own hash (ev:reps:<id>), one field per wallet (paid) or seat (free), written with HSETNX so
+// two players reporting at once can't overwrite each other. Older events kept them inside the event blob.
+async function load(id) {
+  const [raw] = await kv(['GET', 'ev:' + id]); if (!raw) return null;
+  const e = JSON.parse(raw), [h] = await kv(['HGETALL', 'ev:reps:' + id]).catch(() => [null]), reps = { ...(e.reports || {}) };
+  if (Array.isArray(h)) for (let i = 0; i < h.length; i += 2) { try { reps[h[i]] = JSON.parse(h[i + 1]); } catch {} }
+  e.reports = reps; return e;
+}
+const ttl = e => String(Math.max(MIN, e.at + KEEP - Date.now()));
+const save = e => { const { reports, ...rest } = e; return kv(['SET', 'ev:' + e.id, JSON.stringify(rest), 'PX', ttl(e)]); };
+const repKey = w => 'w' + BigInt(w).toString(16); // paid: one report per wallet
+// secrets fail closed: no KART_RESULT_KEY means no tickets and no attempts (never a public fallback key)
+const KEY = () => { const k = process.env.KART_RESULT_KEY; if (!k) throw Object.assign(new Error('KART_RESULT_KEY is not set'), { closed: true }); return k; };
+const hmac = (msg, tag) => crypto.createHmac('sha256', KEY()).update(tag + '|' + msg).digest('hex');
+// ranked attempts: the server hands out { token, seed } before a race; the run log must carry the token, and the
+// seed (derived here, never sent back by the client) feeds the replay. Each token works once, for one event and one
+// wallet (paid) and only until shortly after the event closes. At most ATTEMPTS per wallet (or visitor) per event.
+const ATTEMPTS = 5, ATTEMPT_TTL = 45 * MIN;
+const seedOf = (id, w, n) => parseInt(hmac(`${id}|${w}|${n}`, 'seed').slice(0, 8), 16) >>> 0;
+function issueAttempt(id, w) {
+  const n = crypto.randomBytes(8).toString('hex'), t = Date.now();
+  return { token: { e: id, w, n, t, s: hmac(`${id}|${w}|${n}|${t}`, 'att').slice(0, 32) }, seed: seedOf(id, w, n) };
+}
+async function checkAttempt(tok, e, wallet) {
+  if (!tok || typeof tok !== 'object') return { ok: false, reason: 'no attempt' };
+  const { e: id, w, n, t, s } = tok;
+  if (typeof s !== 'string' || s.length !== 32 || typeof n !== 'string' || !Number.isFinite(t)) return { ok: false, reason: 'bad attempt' };
+  if (!crypto.timingSafeEqual(Buffer.from(s), Buffer.from(hmac(`${id}|${w}|${n}|${t}`, 'att').slice(0, 32)))) return { ok: false, reason: 'forged attempt' };
+  if (id !== e.id) return { ok: false, reason: 'attempt is for another event' };
+  if (e.chain && (!wallet || !/^0x[0-9a-f]+$/i.test(String(w)) || BigInt(w) !== BigInt(wallet))) return { ok: false, reason: 'attempt is for another wallet' };
+  if (Date.now() - t > ATTEMPT_TTL || t < e.at - DOORS - 5 * MIN) return { ok: false, reason: 'attempt expired' };
+  const [fresh] = await kv(['SET', 'ev:attused:' + n, '1', 'NX', 'EX', String(3 * 86400)]);
+  if (!fresh) return { ok: false, reason: 'attempt already used' };
+  return { ok: true, seed: seedOf(id, w, n) };
+}
 const CH = () => require('./_chain.js'); // onchain side, loaded only when used
 const FEES = ['0.01', '0.1', '1', '5', '10']; // STRK entry fees offered
 const toWei = x => { const [i, d = ''] = String(x).split('.'); return (BigInt(i) * 10n ** 18n + BigInt((d + '0'.repeat(18)).slice(0, 18))).toString(); };
 const REPORT_WAIT = 2 * MIN; // after this, players who never reported keep the host's record
+// paid events: runs count from the doors until this deadline. Standings go final earlier only when every paid entrant
+// has a verified run and registration has closed (the start); nobody can close the window by reporting or posting early.
+const paidDeadline = e => e.at + GRACE + REPORT_WAIT;
 const fmtTime = t => { const m = Math.floor(t / 60), x = t - m * 60; return `${m}:${x.toFixed(2).padStart(5, '0')}`; };
 // final standings: own reports first, host record as fallback, impossible results disqualified, then re-sorted
 function settle(e, now = Date.now()) {
+  if (e.chain) return settlePaid(e, now);
   if (!e.results) return null;
   const rows = e.results.map(r => {
-    const own = r.human ? e.reports?.[r.slot] : null, src = own || r;
+    const rep = e.reports?.['s' + r.slot] || e.reports?.[r.slot], own = r.human && rep && (!e.resultsCode || rep.code === e.resultsCode) ? rep : null, src = own || r; // reports from another room don't count
     const finished = !!src.finished, time = +src.time || 0, kills = +src.kills || 0;
     const dq = e.mode === 'race' ? finished && time < (e.minTime || 15 * e.laps) : kills > 25 * e.mins;
     return { slot: r.slot, name: r.name, human: r.human, finished, time, kills, dq, own: !!own, hostPlace: r.place };
@@ -115,6 +156,20 @@ function settle(e, now = Date.now()) {
   const waiting = rows.some(r => r.human && !r.own) && now < (e.finishedAt || 0) + REPORT_WAIT;
   const prize = rows.filter(r => r.human && !r.dq && (e.mode !== 'race' || r.finished)).map(r => r.slot);
   return { rows: out, state: waiting ? 'counting' : 'final', prize };
+}
+// paid events: standings come only from paid entrants' own reports (one per wallet), never from the host's order.
+// Only replay-verified finishes count; impossible times are disqualified; equal times go to the earlier report.
+function settlePaid(e, now) {
+  const reps = Object.entries(e.reports || {}).filter(([k, r]) => k.startsWith('w') && r.wallet);
+  if (!reps.length && !e.results) return null;
+  const rows = reps.map(([, r]) => {
+    const finished = !!(r.verified && r.finished), timeMs = finished ? +r.timeMs || 0 : 0;
+    return { wallet: r.wallet, name: r.name || ('0x' + BigInt(r.wallet).toString(16).slice(0, 4) + '…' + BigInt(r.wallet).toString(16).slice(-4)).toUpperCase(), finished, timeMs, at: +r.at || 0, dq: finished && timeMs < (e.minTime || 15 * e.laps) * 1000 };
+  });
+  rows.sort((a, b) => (a.dq - b.dq) || (b.finished - a.finished) || (a.finished ? a.timeMs - b.timeMs : 0) || a.at - b.at);
+  const out = rows.map((r, i) => ({ place: i + 1, name: r.name, human: true, dq: r.dq, score: r.dq ? 'DQ' : r.finished ? fmtTime(r.timeMs / 1000) : 'DNF' }));
+  const waiting = !e.chain.done && !e.allIn && now < paidDeadline(e); // allIn: chainSettle saw every entrant's verified run
+  return { rows: out, state: waiting ? 'counting' : 'final', prize: rows.filter(r => r.finished && !r.dq).map(r => r.wallet) };
 }
 // registration closes at the start: too few paid players -> cancel onchain so everyone can claim their entry back
 async function chainMin(e) {
@@ -132,13 +187,17 @@ async function chainMin(e) {
 // once the standings are final: sign the ranking and pay out onchain (or cancel so everyone can refund)
 async function chainSettle(e) {
   if (!e.chain || e.chain.done || !CH().enabled) return e;
-  const chk = settle(e); if (!chk || chk.state !== 'final') return e;
+  let chk = settle(e) || (Date.now() > paidDeadline(e) ? { state: 'final', prize: [] } : null);
+  if (chk && chk.state !== 'final' && Date.now() >= e.at) { // everyone who paid has a verified run: no need to wait
+    try { const ent = await CH().entrants(e.chain.id); if (ent?.length && ent.every(w => e.reports?.[repKey(w)]?.verified)) { e.allIn = true; chk = settle(e); } } catch {}
+  }
+  if (!chk || chk.state !== 'final') return e;
   const [lock] = await kv(['SET', 'ev:chainlock:' + e.id, '1', 'NX', 'EX', '300']); if (!lock) return e;
   try {
-    const seen = new Set(), ranking = [], slots = [];
-    for (const slot of chk.prize) { const w = e.reports?.[slot]?.wallet; if (w && !seen.has(BigInt(w))) { seen.add(BigInt(w)); ranking.push(w); slots.push(slot); } }
-    const times = slots.map(sl => { const r = e.reports[sl]; return e.mode === 'race' ? (r.timeMs || Math.round((r.time || 0) * 1000)) : (r.kills || 0); });
-    const logs = slots.length ? ((await kv(['MGET', ...slots.map(sl => 'ev:run:' + e.id + ':' + sl)]))[0] || []).map(x => x || '') : [];
+    const seen = new Set(), ranking = [], keys = [];
+    for (const w of chk.prize) { if (!seen.has(BigInt(w))) { seen.add(BigInt(w)); ranking.push(w); keys.push(repKey(w)); } }
+    const times = keys.map(k => e.reports[k].timeMs);
+    const logs = keys.length ? ((await kv(['MGET', ...keys.map(k => 'ev:run:' + e.id + ':' + k)]))[0] || []).map(x => x || '') : [];
     const fresh = await load(e.id) || e; // pick up anything saved meanwhile
     if (ranking.length) {
       const st = await CH().settle(e.chain.id, ranking, times, logs);
@@ -153,24 +212,37 @@ async function chainSettle(e) {
     e.chain.error = String(err.message || err).slice(0, 200); await kv(['DEL', 'ev:chainlock:' + e.id]); return e;
   }
 }
+// settlement sweep: every paid event past its start gets its minimum-players check and its payout (or cancel),
+// even if nobody opens its page. Run by the cron (daily on Hobby) and, at most once a minute, by the event list.
+async function sweep(reason) {
+  const [ids] = await kv(['ZRANGEBYSCORE', 'ev:chainpending', '0', String(Date.now())]), out = [];
+  for (const id of (ids || []).slice(0, 20)) {
+    let e = await load(id); if (!e) { await kv(['ZREM', 'ev:chainpending', id]); continue; }
+    e = await chainSettle(await chainMin(e));
+    if (!e.chain || e.chain.done || e.cancelled) await kv(['ZREM', 'ev:chainpending', id]);
+    out.push({ id, done: !!e.chain?.done, cancelled: !!e.cancelled, error: e.chain?.error || null });
+    if (e.chain?.error) console.log(JSON.stringify({ ev: 'kart-settle-error', id, reason, err: e.chain.error }));
+  }
+  return out;
+}
 // a paid ticket: proof for the room host that this wallet paid the entry (signed here, checked here)
-const ticketOf = (id, wallet) => crypto.createHmac('sha256', 'kart-ticket:' + (process.env.KART_RESULT_KEY || '')).update(id + ':' + BigInt(wallet).toString(16)).digest('hex').slice(0, 32);
+const ticketOf = (id, wallet) => hmac(id + ':' + BigInt(wallet).toString(16), 'kart-ticket').slice(0, 32); // throws if the key is missing
 async function chainView(e, who) {
   if (!e.chain) return null;
   const c = { network: e.chain.network, contract: e.chain.contract, id: e.chain.id, fee: e.chain.fee, token: e.chain.token, explorer: CH().EXPLORER,
     createTx: e.chain.tx, settleTx: e.chain.settleTx || null, times: e.chain.times || null, logsHash: e.chain.logsHash || null, cancelTx: e.chain.cancelTx || null, ranking: e.chain.ranking || null, kart: e.chain.kart || null, kartError: e.chain.kartError || null, error: e.chain.error || null };
   try { Object.assign(c, await CH().eventInfo(e.chain.id)); } catch {}
-  if (who) { try { c.paid = await CH().hasJoined(e.chain.id, who); } catch { c.paid = null; } c.you = who; if (c.paid) c.ticket = { wallet: who, value: ticketOf(e.id, who) }; }
+  if (who) { try { c.paid = await CH().hasJoined(e.chain.id, who); } catch { c.paid = null; } c.you = who; if (c.paid) { try { c.ticket = { wallet: who, value: ticketOf(e.id, who) }; } catch {} } }
   try { c.registered = await CH().entrants(e.chain.id); } catch { c.registered = null; }
   if (CH().enabled) c.joinCalls = await CH().joinCalls(e.chain.id, e.chain.fee);
   return c;
 }
-async function view(e) {
+async function view(e, showRoom = !e.chain) {
   const [room] = await kv(['GET', 'ev:room:' + e.id]);
   const { creator, ...pub } = e;
   const chk = settle(e); delete pub.reports; delete pub.minTime; delete pub.verdict;
   if (chk) pub.results = chk.rows;
-  return { ...pub, resultState: chk?.state || null, by: creator ? creator.slice(0, 6) + '…' + creator.slice(-4) : '', mine: false, status: statusOf(e), regAt: Math.max(e.created || 0, e.at - REG), doorsAt: e.at - DOORS, closesAt: e.at + GRACE, room: room ? JSON.parse(room) : null, link: `${SITE}/e/${e.id}` };
+  return { ...pub, resultState: chk?.state || null, by: creator ? creator.slice(0, 6) + '…' + creator.slice(-4) : '', mine: false, status: statusOf(e), regAt: Math.max(e.created || 0, e.at - REG), doorsAt: e.at - DOORS, closesAt: e.at + GRACE, room: room ? (showRoom ? JSON.parse(room) : { live: true }) : null, link: `${SITE}/e/${e.id}` };
 }
 
 // ---------------- share card (PNG) ----------------
@@ -296,6 +368,11 @@ module.exports = async (req, res) => {
         res.setHeader('cache-control', q.get('f') || q.get('v') ? 'public, max-age=86400, s-maxage=31536000, immutable' : 'public, max-age=60, s-maxage=300');
         return res.end(png);
       }
+      if (q.get('cron')) {
+        const secret = process.env.CRON_SECRET; // Vercel sends it as a bearer token; without it the endpoint is closed
+        if (!secret || req.headers.authorization !== 'Bearer ' + secret) return send(res, 401, { error: 'no' });
+        return send(res, 200, { swept: await sweep('cron') });
+      }
       if (q.get('results')) {
         // every finished paid tournament, from the contract (cached a minute: it reads all events)
         if (!CH().enabled) return send(res, 200, { events: [], network: null });
@@ -321,9 +398,11 @@ module.exports = async (req, res) => {
       if (q.get('id')) {
         const id = String(q.get('id')).toUpperCase(), e = validId(id) ? await load(id) : null;
         if (!e) return send(res, 404, { error: 'That tournament does not exist or has ended.' });
-        const ev = await chainSettle(await chainMin(e)), v = await view(ev), who = await whoIs(req).catch(() => null);
-        return send(res, 200, { ...v, chain: await chainView(ev, who), mine: !!who && who === e.creator });
+        if (e.chain && !e.chain.done && !e.cancelled) await kv(['ZADD', 'ev:chainpending', String(e.at), e.id]); // events made before the sweep existed
+        const ev = await chainSettle(await chainMin(e)), who = await whoIs(req).catch(() => null), cv = await chainView(ev, who);
+        return send(res, 200, { ...(await view(ev, !ev.chain || !!cv?.paid)), chain: cv, mine: !!who && who === e.creator });
       }
+      if (CH().enabled) { const [go] = await kv(['SET', 'ev:sweeplock', '1', 'NX', 'EX', '60']); if (go) await sweep('list').catch(() => {}); }
       // list: everything not yet finished or expired, soonest first
       const ids = await kv(['ZRANGEBYSCORE', 'ev:list', String(Date.now() - GRACE), '+inf']);
       const raws = (ids[0] || []).length ? (await kv(['MGET', ...ids[0].slice(0, 60).map(i => 'ev:' + i)]))[0] : [];
@@ -350,12 +429,13 @@ module.exports = async (req, res) => {
       const e = { id, title, creator: who, at, tz, players: int(c.players, 2, 12, 4), map, mode: MAPS[map][0], laps: int(c.laps, 1, 9, 3), mins: int(c.mins, 1, 10, 3), created: now };
       e.minPlayers = int(c.min, 2, e.players, 2);
       if (c.fee && c.fee !== '0') {
-        if (!CH().enabled) return send(res, 400, { error: 'Paid tournaments are not switched on here.' });
+        if (!CH().enabled || !process.env.KART_RESULT_KEY) return send(res, 400, { error: 'Paid tournaments are not switched on here.' });
+        if (e.mode !== 'race') return send(res, 400, { error: 'Arena maps are free only: paid entry is for races, where every run is replayed and checked.' });
         if (!FEES.includes(String(c.fee))) return send(res, 400, { error: 'Pick one of the entry fees offered.' });
         try {
           const fee = toWei(c.fee), made = await CH().createEvent(fee, e.players, at, { title: e.title, map: e.map, mode: e.mode, length: e.mode === 'race' ? e.laps : e.mins, creator: who });
           e.chain = { network: CH().NET, contract: CH().T, token: CH().TOKEN, id: made.id, fee, feeLabel: c.fee, tx: made.tx };
-          await kv(['SET', 'ev:chainmeta:' + CH().T + ':' + made.id, JSON.stringify({ id, title, at, map })]);
+          await kv(['SET', 'ev:chainmeta:' + CH().T + ':' + made.id, JSON.stringify({ id, title, at, map })], ['ZADD', 'ev:chainpending', String(at), id]);
         } catch (err) { return send(res, 502, { error: 'Could not create the paid event onchain: ' + String(err.message || err).slice(0, 160) }); }
       }
       await save(e); await kv(['ZADD', 'ev:list', String(at), id]);
@@ -363,14 +443,14 @@ module.exports = async (req, res) => {
       return send(res, 200, { ...(await view(e)), mine: true });
     }
 
-    const id = String(b.cancel || b.room || b.results || b.report || b.ticket || '').toUpperCase();
+    const id = String(b.cancel || b.room || b.results || b.report || b.ticket || b.attempt || '').toUpperCase();
     if (!validId(id)) return send(res, 400, { error: 'bad event' });
     const e = await load(id); if (!e) return send(res, 404, { error: 'That tournament does not exist or has ended.' });
     const st = statusOf(e);
 
     if (b.ticket) {
       // the room host asks: did this guest pay? (paid events only)
-      const ok = !e.chain || (/^0x[0-9a-fA-F]{1,64}$/.test(String(b.wallet || '')) && typeof b.value === 'string' && b.value.length === 32 && crypto.timingSafeEqual(Buffer.from(b.value), Buffer.from(ticketOf(id, b.wallet))));
+      let ok = !e.chain; try { ok ||= /^0x[0-9a-fA-F]{1,64}$/.test(String(b.wallet || '')) && typeof b.value === 'string' && b.value.length === 32 && crypto.timingSafeEqual(Buffer.from(b.value), Buffer.from(ticketOf(id, b.wallet))); } catch { ok = false; }
       return send(res, 200, { ok });
     }
     if (b.cancel) {
@@ -380,9 +460,24 @@ module.exports = async (req, res) => {
       e.cancelled = now; await save(e); await kv(['ZREM', 'ev:list', id]); await warmCard(e);
       return send(res, 200, await view(e));
     }
+    // paid events: only a signed-in wallet that paid the entry may host the room, post the order or report
+    const paidWho = async () => { if (!e.chain) return null; const who = await whoIs(req).catch(() => null); if (!who) return false; try { return (await CH().hasJoined(e.chain.id, who)) ? who : false; } catch { return false; } };
+    if (b.attempt) {
+      // a ranked attempt for this event: { token, seed }. Paid: entrants only. Free: anyone, still capped.
+      if (st !== 'open') return send(res, 409, { error: 'Attempts open with the doors.', status: st });
+      if (e.mode !== 'race') return send(res, 400, { error: 'Only races are ranked.' });
+      const who = e.chain ? await paidWho() : await whoIs(req).catch(() => null);
+      if (e.chain && !who) return send(res, 403, { error: 'Pay the entry with your signed-in wallet first.' });
+      const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim() || 'anon';
+      const w = who ? '0x' + BigInt(who).toString(16) : 'guest', capKey = 'ev:atn:' + id + ':' + (who ? w : 'ip:' + crypto.createHash('sha256').update(ip).digest('hex').slice(0, 16));
+      const [n] = await kv(['INCR', capKey], ['EXPIRE', capKey, String(2 * 86400)]);
+      if (n > ATTEMPTS) return send(res, 429, { error: `You've used all ${ATTEMPTS} attempts for this event.` });
+      try { return send(res, 200, { ...issueAttempt(id, w), left: ATTEMPTS - n }); } catch (err) { return send(res, 503, { error: 'Ranked attempts are switched off here.' }); }
+    }
     if (b.room) {
       // first host to report a room wins; everyone else is told to join that one
       if (st !== 'open') return send(res, 409, { error: 'not open', status: st });
+      if (e.chain && !(await paidWho())) return send(res, 403, { error: 'Only paid entrants can host this room.' }); // leaving too: a stranger with the code must not drop it
       const code = String(b.code || '').toUpperCase();
       if (!/^[A-Z0-9]{5}$/.test(code)) return send(res, 400, { error: 'bad code' });
       if (b.leave) { const [cur] = await kv(['GET', 'ev:room:' + id]); if (cur && JSON.parse(cur).code === code) await kv(['DEL', 'ev:room:' + id]); return send(res, 200, { ok: true }); }
@@ -394,8 +489,11 @@ module.exports = async (req, res) => {
       return send(res, 200, { room: live });
     }
     if (b.results) {
+      // the host's finishing order. Free events: standings come from it (checked against each player's report).
+      // Paid events: it only marks the race as finished; standings come from paid entrants' own reports.
       if (e.results) return send(res, 200, await view(e)); // first report wins
       if (st !== 'open' || now < e.at - DOORS) return send(res, 409, { error: 'not open' });
+      if (e.chain) return (await paidWho()) ? send(res, 200, await view(e, true)) : send(res, 403, { error: 'Only paid entrants can post the result.' });
       const [cur] = await kv(['GET', 'ev:room:' + id]);
       if (cur && JSON.parse(cur).code !== String(b.code || '').toUpperCase()) return send(res, 403, { error: 'not the event room' });
       const min = e.mode === 'race' ? await fastestBelievable(e) : 0;
@@ -403,37 +501,38 @@ module.exports = async (req, res) => {
         const finished = !!r?.finished, time = Math.round(+r?.time * 100) / 100 || 0, kills = int(r?.kills, 0, 999, 0);
         return { place: i + 1, slot: int(r?.slot, 0, 11, i), name: clean(r?.name, 14).toUpperCase() || 'PLAYER', human: !!r?.human, finished, time, kills };
       });
-      e.minTime = min;
       if (order.filter(r => r.human).length < 2) return send(res, 400, { error: 'needs at least 2 players' });
-      e.results = order; e.finishedAt = now; e.resultsCode = String(b.code || '').toUpperCase();
-      for (const [k, r] of Object.entries(e.reports || {})) if (r.code !== e.resultsCode) delete e.reports[k]; // reports from another room don't count
+      e.minTime = min; e.results = order; e.finishedAt = now; e.resultsCode = String(b.code || '').toUpperCase();
       await save(e); await kv(['ZREM', 'ev:list', id]);
       return send(res, 200, await view(e));
     }
     if (b.report) {
-      // each player's own result; the first one per seat counts, and only from the event's room
-      if (!e.results && st !== 'open') return send(res, 409, { error: 'not open' });
-      if (e.finishedAt && now > e.finishedAt + 10 * MIN) return send(res, 409, { error: 'too late' });
+      // each player's own result. Paid: one per paid wallet (not per seat), only with a replay-verified run log
+      // carrying this event's attempt token. Free: one per seat, from the event's room. First report wins (HSETNX).
+      if (e.chain) { if (now < e.at - DOORS || e.chain.done || e.cancelled) return send(res, 409, { error: 'not open' }); if (now > paidDeadline(e)) return send(res, 409, { error: 'too late' }); }
+      else { if (!e.results && st !== 'open') return send(res, 409, { error: 'not open' }); if (e.finishedAt && now > e.finishedAt + 10 * MIN) return send(res, 409, { error: 'too late' }); }
       const slot = int(b.slot, 0, 11, -1); if (slot < 0) return send(res, 400, { error: 'bad seat' });
-      e.reports ||= {};
-      if (e.resultsCode && String(b.code || '').toUpperCase() !== e.resultsCode) return send(res, 403, { error: 'not the event room' });
       let wallet = null;
-      if (e.chain) {
-        const who = await whoIs(req).catch(() => null);
-        if (who && !Object.entries(e.reports).some(([k, r]) => +k !== slot && r.wallet && BigInt(r.wallet) === BigInt(who))) {
-          try { if (await CH().hasJoined(e.chain.id, who)) wallet = who; } catch {}
-        }
-      }
-      // the run log (kart-sim.js inputs) is replayed here: its time replaces the one the browser claims.
-      // Paid events count only replayed runs; a missing or rejected log is a DNF.
+      if (e.chain) { wallet = await paidWho(); if (!wallet) return send(res, 403, { error: 'Only paid entrants can report, from the wallet that paid.' }); }
+      else if (e.resultsCode && String(b.code || '').toUpperCase() !== e.resultsCode) return send(res, 403, { error: 'not the event room' });
+      const field = wallet ? repKey(wallet) : 's' + slot;
+      if (e.reports?.[field]) return send(res, 200, { ok: true, already: true });
+      // the run log (kart-sim.js inputs) is replayed here with the attempt's seed: its time replaces the one the
+      // browser claims. Paid events count only replayed runs; a missing or rejected log is a DNF.
       let replay = null;
-      if (b.run || e.chain) {
-        try { replay = !b.run ? { ok: false, reason: 'no run log' } : +b.run.slot !== slot ? { ok: false, reason: 'log is for another seat' } : require('./_kartverify')(b.run, { map: e.map, laps: e.laps }); } catch (err) { replay = { ok: false, reason: 'replay failed' }; }
-        if (replay.ok && replay.finished) { b.finished = true; b.time = replay.timeMs / 1000; b.timeMs = replay.timeMs; } else if (e.mode === 'race') { b.finished = false; b.time = 0; }
+      if (e.mode === 'race' && (b.run || e.chain)) {
+        try {
+          const att = !b.run ? null : await checkAttempt(b.run.attempt, e, wallet);
+          replay = !b.run ? { ok: false, reason: 'no run log' } : !att.ok ? att : +b.run.slot !== slot ? { ok: false, reason: 'log is for another seat' } : require('./_kartverify')(b.run, { map: e.map, laps: e.laps, seed: att.seed });
+        } catch (err) { replay = { ok: false, reason: 'replay failed' }; }
+        if (replay.ok && replay.finished) { b.finished = true; b.time = replay.timeMs / 1000; b.timeMs = replay.timeMs; } else { b.finished = false; b.time = 0; }
       }
-      if (!e.reports[slot] && b.run && e.chain) await kv(['SET', 'ev:run:' + id + ':' + slot, JSON.stringify(b.run), 'PX', String(KEEP + 30 * 86400000)]); // kept past the event: the onchain logs hash commits to it
-      if (!e.reports[slot]) { e.reports[slot] = { wallet, timeMs: b.timeMs || null, verified: replay ? !!(replay.ok && replay.finished) : null, replayReason: replay && !replay.ok ? String(replay.reason || '').slice(0, 60) : undefined, code: String(b.code || '').toUpperCase().slice(0, 5), finished: !!b.finished, time: Math.round(+b.time * 100) / 100 || 0, kills: int(b.kills, 0, 999, 0), at: now }; await save(e); }
-      return send(res, 200, { ok: true });
+      if (e.chain && !(replay?.ok && replay.finished)) return send(res, 200, { ok: false, verified: false, reason: String(replay?.reason || 'not finished').slice(0, 60) });
+      if (e.chain && e.mode === 'race' && !e.minTime) { e.minTime = await fastestBelievable(e); await save(e); }
+      const rep = { wallet, name: clean(b.name, 14).toUpperCase() || undefined, timeMs: b.timeMs || null, verified: replay ? !!(replay.ok && replay.finished) : null, replayReason: replay && !replay.ok ? String(replay.reason || '').slice(0, 60) : undefined, code: String(b.code || '').toUpperCase().slice(0, 5), finished: !!b.finished, time: Math.round(+b.time * 100) / 100 || 0, kills: e.chain ? 0 : int(b.kills, 0, 999, 0), at: now };
+      const [won] = await kv(['HSETNX', 'ev:reps:' + id, field, JSON.stringify(rep)], ['PEXPIRE', 'ev:reps:' + id, ttl(e)]);
+      if (won && b.run && e.chain) await kv(['SET', 'ev:run:' + id + ':' + field, JSON.stringify(b.run), 'PX', String(KEEP + 30 * 86400000)]); // kept past the event: the onchain logs hash commits to it
+      return send(res, 200, { ok: true, verified: rep.verified, reason: rep.replayReason });
     }
     send(res, 400, { error: 'unknown request' });
   } catch (err) {

@@ -3705,7 +3705,8 @@ function evSelfReport() {
   let run = null; try { run = window.__kartRunLog?.() || null; } catch {} // replayed by the server (kart-sim.js), which then sets the time
   if (window.__kartAttempt) window.__kartAttempt.used = true;
   evPost({ report: n.event, code: n.code, slot: meIdx, name: me.label || myName(), finished: !!me.finished, time: me.finishTime || 0, kills: me.kills || 0, run })
-    .then(({ j }) => { if (j?.verified === false && j.reason) logEvent('⚠️ Run not counted: ' + j.reason); });
+    .then(({ j }) => { if (j?.verified === false && j.reason) logEvent('⚠️ Run not counted: ' + j.reason); })
+    .finally(() => { if (net === n) evAttempt(n.event); }); // the spent token can't start the next race in this room: fetch a fresh one now
 }
 function evShareX(e) {
   const M = MAPS_BY[e.map] || MAPS_BY.bonfire;

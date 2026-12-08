@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="og.css">
+<style>
+/* the real game's title scene, menu hidden, as the background */
+iframe { position: absolute; left: -60px; top: -60px; width: 1900px; height: 860px; border: 0; transform: scale(0.95); transform-origin: 0 0; }
+.shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(7,5,6,0.92) 0%, rgba(7,5,6,0.75) 30%, rgba(7,5,6,0) 55%), linear-gradient(0deg, rgba(7,5,6,0.7) 0%, rgba(7,5,6,0) 35%); }
+.main { position: absolute; left: 60px; top: 120px; }
+.main .title { font-size: 150px; }
+.main .kicker { margin: 20px 0 30px 4px; line-height: 1.5; letter-spacing: 0.3em; color: #c9bcb4; }
+</style>
+<div class="card">
+  <iframe src="/race" id="g"></iframe>
+  <div class="shade"></div>
+  <div class="logo" style="left:60px;top:44px"><img src="/favicon-64.png" alt="">$DEGENZ</div>
+  <div class="main">
+    <div class="title">DEGENZ<br><em>KART</em></div>
+    <div class="kicker">Race the pack.<br>In your browser.</div>
+    <div class="chips"><span class="chip hot">Tournaments</span><span class="chip">Ghosts</span><span class="chip">Multiplayer</span></div>
+  </div>
+  <div class="strip">PLAY FREE <i>✦</i> RACES &amp; ARENAS <i>✦</i> MEME WARS <i>✦</i> BEAT THE MEDAL TIMES</div>
+</div>
+<script>
+const f = document.getElementById('g');
+f.addEventListener('load', () => { const t = setInterval(() => { try { const d = f.contentDocument, s = d.getElementById('scrTitle'); if (s) { s.style.visibility = 'hidden'; d.querySelectorAll('.corner, .toast, #fsBtn, .fab').forEach(x => x.style.display = 'none'); } } catch {} }, 100); setTimeout(() => clearInterval(t), 20000); });
+</script>

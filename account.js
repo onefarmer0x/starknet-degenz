@@ -193,11 +193,11 @@
   function openWallets() {
     scanWallets();
     const list = [...found.values()];
-    if (isMobile && !list.length) list.push({ name: 'Ready (Argent) mobile', kind: 'ready-mobile', blurb: 'Connect over WalletConnect' }, { name: 'Braavos app', kind: 'braavos-app', blurb: 'Opens this page in Braavos' });
+    if (isMobile && !list.length) list.push({ name: 'Ready (Argent) mobile', kind: 'ready-mobile', blurb: 'Connect over WalletConnect' }, { name: 'Braavos app', kind: 'braavos-app', blurb: 'Opens this page in Braavos' }, { name: 'Xverse app', kind: 'xverse-app', blurb: 'Opens this page in Xverse' });
     const wl = dlg.querySelector('.wl');
     wl.innerHTML = list.length ? list.map((w, i) => `<button type="button" data-w="${i}">${w.icon ? `<img src="${esc(typeof w.icon === 'string' ? w.icon : w.icon.dark || '')}" alt="">` : '<span class="wi">👛</span>'}<span>${esc(w.name)}<small>${esc(w.blurb || 'Browser wallet')}</small></span></button>`).join('')
       : '<p>No Starknet wallet found in this browser. Install <a href="https://www.ready.co/" target="_blank" rel="noopener" style="color:var(--d-ember,#ff7a1f)">Ready (Argent)</a> or <a href="https://braavos.app/" target="_blank" rel="noopener" style="color:var(--d-ember,#ff7a1f)">Braavos</a>.</p>';
-    wl.querySelectorAll('[data-w]').forEach(b => b.addEventListener('click', () => { const w = list[+b.dataset.w]; if (w.kind === 'braavos-app') location.href = `https://link.braavos.app/dapp/${location.host}${location.pathname}`; else signIn(w, b); }));
+    wl.querySelectorAll('[data-w]').forEach(b => b.addEventListener('click', () => { const w = list[+b.dataset.w]; if (w.kind === 'braavos-app') location.href = `https://link.braavos.app/dapp/${location.host}${location.pathname}`; else if (w.kind === 'xverse-app') location.href = 'https://connect.xverse.app/browser?url=' + encodeURIComponent(location.origin + location.pathname); else signIn(w, b); }));
     dlg.querySelector('.err').textContent = ''; if (!dlg.open) dlg.showModal();
   }
   async function signIn(w, b) {

@@ -15,10 +15,13 @@
 <meta property="og:title" content="Degenz Portfolio · every Starknet bag in one place">
 <meta property="og:description" content="Paste any Starknet wallet: all tokens, prices, pools and NFTs. Track multiple wallets.">
 <meta property="og:url" content="https://www.starknetdegenz.fun/portfolio">
-<meta property="og:image" content="https://www.starknetdegenz.fun/og-home.png">
+<meta property="og:image" content="https://www.starknetdegenz.fun/og-portfolio.png?v=1">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Degenz Portfolio: a Starknet wallet total with tokens, Ekubo and Vesu positions">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@StarknetDegenz">
-<meta name="twitter:image" content="https://www.starknetdegenz.fun/og-home.png">
+<meta name="twitter:image" content="https://www.starknetdegenz.fun/og-portfolio.png?v=1">
 <script src="/theme.js"></script>
 <script src="/account.js" defer></script>
 <link rel="stylesheet" href="/site.css">
@@ -186,6 +189,23 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
 .gate.guest p { margin: 0; max-width: none; flex: 1; font-size: 14px; }
 .gate.guest .btn { padding: 10px 14px; font-size: 13px; }
 [hidden] { display: none !important; }
+#pDefi { margin-top: 14px; }
+#pDefi h3 { margin: 0 0 10px; font: 400 22px "Anton", Impact, sans-serif; text-transform: uppercase; letter-spacing: 0.02em; display: flex; align-items: baseline; gap: 10px; }
+#pDefi h3 small { font: 500 14px "Archivo", sans-serif; color: var(--pf-gold); text-transform: none; }
+.pos { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--pf-line); align-items: center; }
+.pos:first-of-type { border-top: 0; }
+.pos .ttl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 700; }
+.pos .tag { font: 700 11px "Archivo", sans-serif; text-transform: uppercase; letter-spacing: 0.06em; padding: 3px 8px; border-radius: 999px; background: var(--pf-panel2); border: 1px solid var(--pf-line); color: var(--pf-dim); }
+.pos .tag.ekubo { color: #c58bff; border-color: rgba(197, 139, 255, 0.35); } .pos .tag.vesu { color: #6ab0ff; border-color: rgba(106, 176, 255, 0.35); } .pos .tag.staking { color: var(--pf-up); border-color: rgba(79, 210, 122, 0.35); }
+.pos .st { font-size: 12px; font-weight: 500; color: var(--pf-dim); }
+.pos .st.ok { color: var(--pf-up); } .pos .st.warn { color: var(--pf-gold); } .pos .st.bad { color: var(--pf-down); }
+.pos .pv { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.pos .parts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--pf-dim); font-variant-numeric: tabular-nums; }
+.pos .parts b { color: var(--pf-text); font-weight: 600; }
+.pos .parts .neg b { color: var(--pf-down); }
+.pos a.go { color: var(--pf-dim); text-decoration: none; font-size: 13px; }
+.pos a.go:hover { color: var(--pf-ember); }
+.indefi { display: block; font-size: 11px; color: #c58bff; }
 @media (max-width: 720px) { .summary.two .stat { grid-column: 1 / -1; } }
 .mob-chg { display: none; }
 @media (max-width: 720px) { .mob-chg { display: block; font-weight: 400; font-size: 12px; } .gate.guest { flex-direction: column; align-items: stretch; text-align: center; } }
@@ -269,6 +289,7 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
       <label class="seg-toggle"><input type="checkbox" id="dust" checked> Hide under $1</label>
     </div>
     <div class="card" id="pTokens"></div>
+    <div class="card" id="pDefi" hidden></div>
     <div class="card" id="pNfts" hidden></div>
   </div>
   <div class="card empty" id="intro">Add a wallet above to see everything in it.</div>
@@ -355,7 +376,7 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
   // combine the selected wallet(s) into one list: same token across wallets is summed
   function combined() {
     const addrs = viewAddrs(), list = addrs.map(a => data[a]).filter(d => d && d.tokens);
-    const toks = new Map(), nfts = [];
+    const toks = new Map(), nfts = [], positions = [], defiFailed = new Set();
     let nftNote = '', nftKnown = false;
     for (const d of list) {
       for (const t of d.tokens) {
@@ -363,9 +384,15 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
         if (c) { c.balance += t.balance; c.value = c.value != null && t.value != null ? c.value + t.value : c.value ?? t.value; c.by.push(part); } else toks.set(t.address, { ...t, by: [part] });
       }
       if (d.nfts) { nftKnown = true; nfts.push(...d.nfts); } else nftNote = d.nftNote;
+      for (const p of d.positions || []) positions.push({ ...p, wallet: d.address });
+      (d.defiFailed || []).forEach(x => defiFailed.add(x));
     }
+    // per token: how much more sits in DeFi (supplied, staked, fees, rewards, unstaking; minus borrowed)
+    const inDefi = new Map();
+    for (const p of positions) for (const x of p.parts) { const sgn = x.role === 'borrowed' ? -1 : 1, c = inDefi.get(x.address) || { amount: 0, symbol: x.symbol }; c.amount += sgn * x.amount; inDefi.set(x.address, c); }
     const tokens = [...toks.values()].sort((a, b) => b.counted - a.counted || (b.value || 0) - (a.value || 0));
-    return { addrs, tokens, nfts: nftKnown ? nfts : null, nftNote, loading: addrs.some(a => data[a]?.loading), delayed: list.some(d => d.pricesDelayed), at: Math.min(...list.map(d => d.at)) };
+    positions.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+    return { addrs, tokens, positions, inDefi, defiFailed: [...defiFailed], defiUsd: positions.reduce((s, p) => s + p.value, 0), nfts: nftKnown ? nfts : null, nftNote, loading: addrs.some(a => data[a]?.loading), delayed: list.some(d => d.pricesDelayed), at: Math.min(...list.map(d => d.at)) };
   }
 
   const ETH = '0x049d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7';
@@ -384,13 +411,14 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
       `<button type="button" data-copy="${a}" title="Copy contract address" aria-label="Copy contract address">📋</button>`,
     ].join('')}</span>`;
   }
+  let lastDefi = new Map();
   function row(t) {
     const logo = t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=ph>${esc(t.symbol.slice(0, 3))}</span>'">` : `<span class="ph">${esc((t.symbol || '?').slice(0, 3))}</span>`;
     const ch = t.pool?.change24, isOpen = open.has(t.address), dgz = norm(t.address) === DGZ;
     wantInfo(t);
     const subs = perWallet && t.by?.length && viewAddrs().length > 1 ? t.by.slice().sort((x, y) => (y.value || 0) - (x.value || 0)).map(p => { const w = st.wallets.find(x => x.a === p.a); return `<tr class="tr-sub"><td>↳ <b>${esc(w ? nameOf(w) : short(p.a))}</b></td><td>${amt(p.balance)}</td><td class="hide-sm"></td><td>${usd(p.value)}</td><td class="hide-sm pool-col"></td><td class="hide-sm"></td></tr>`; }).join('') : '';
     return `<tr class="tr-tok${isOpen ? ' open' : ''}${dgz ? ' degenz' : ''}" data-tok="${t.address}" tabindex="0" aria-expanded="${isOpen}"><td><div class="tok">${logo}<div><b>${esc(t.symbol)}${t.verified ? '<span class="ver" title="Verified on AVNU">✔</span>' : ''}<span class="chev">▶</span></b><small>${esc(t.name)}</small>${dgz ? '<a class="burn" href="/bonfire" title="Burn some in the Bonfire">🔥 Burn</a>' : ''}</div></div></td>
-      <td>${amt(t.balance)}</td><td class="hide-sm">${price(t.price)}${ch != null ? `<br><small class="${ch >= 0 ? 'up' : 'down'}">${pct(ch)}</small>` : ''}</td>
+      <td>${amt(t.balance)}${(() => { const x = lastDefi.get(t.address); return x && Math.abs(x.amount) > 0 ? `<small class="indefi">${x.amount > 0 ? '+' : '−'}${amt(Math.abs(x.amount))} ${x.amount > 0 ? 'in' : 'owed in'} DeFi</small>` : ''; })()}</td><td class="hide-sm">${price(t.price)}${ch != null ? `<br><small class="${ch >= 0 ? 'up' : 'down'}">${pct(ch)}</small>` : ''}</td>
       <td class="val">${usd(t.value)}${ch != null ? `<span class="mob-chg ${ch >= 0 ? 'up' : 'down'}">${pct(ch)}</span>` : ''}</td>
       <td class="hide-sm pool-col">${t.pool ? `${esc(t.pool.name)}<br><small class="dim">liq ${usd(t.pool.liq)}</small>` : '<span class="dim">no pool</span>'}</td>
       <td class="hide-sm lk">${links(t)}</td></tr>${subs}${isOpen ? detail(t) : ''}`;
@@ -422,6 +450,29 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
   let renderT = 0; const renderSoon = () => { clearTimeout(renderT); renderT = setTimeout(render, 120); };
   const table = rows => `<table><thead><tr><th>Token</th><th>Balance</th><th class="hide-sm">Price</th><th>Value</th><th class="hide-sm pool-col">Main pool</th><th class="hide-sm">Links</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table>`;
 
+  const ROLE = { supplied: '', staked: 'staked', rewards: 'rewards', fees: 'fees', unstaking: 'unstaking', borrowed: 'borrowed' };
+  function renderDefi(c) {
+    const el = $('pDefi'), list = c.positions.filter(p => !$('dust').checked || Math.abs(p.value) >= 1), small = c.positions.length - list.length;
+    el.hidden = tab !== 'tokens' || (!c.positions.length && !c.defiFailed.length);
+    if (el.hidden) return;
+    const multi = c.addrs.length > 1;
+    const title = p => p.protocol === 'Ekubo' ? p.parts.filter(x => x.role === 'supplied').map(x => esc(x.symbol)).filter((v, i, a) => a.indexOf(v) === i).join(' / ') || 'Liquidity'
+      : p.protocol === 'Vesu' ? `${esc(p.kind === 'Borrow' ? 'Borrow' : 'Lend')}${p.pool ? ' · ' + esc(p.pool) : ''}` : 'Delegated ' + esc(p.parts[0]?.symbol || '');
+    const status = p => p.protocol === 'Ekubo' ? (p.inRange ? '<span class="st ok">● in range</span>' : '<span class="st warn">○ out of range</span>')
+      : p.health != null ? `<span class="st ${p.health < 1.1 ? 'bad' : p.health < 1.3 ? 'warn' : 'ok'}">health ${p.health.toFixed(2)}</span>`
+      : p.unlockAt ? (p.unlockAt <= Date.now() ? '<span class="st ok">ready to withdraw</span>' : `<span class="st warn">unlocks ${new Date(p.unlockAt).toLocaleDateString([], { day: 'numeric', month: 'short' })}</span>`) : '';
+    const who = p => { if (!multi) return ''; const w = st.wallets.find(x => x.a === p.wallet); return `<span class="st">· ${esc(w ? nameOf(w) : short(p.wallet))}</span>`; };
+    el.innerHTML = `<h3>DeFi positions <small>${usd(c.defiUsd)}</small></h3>` + list.map(p => `<div class="pos">
+      <div class="ttl"><span class="tag ${p.protocol.toLowerCase()}">${esc(p.protocol)}</span>${title(p)} ${status(p)} ${who(p)}</div>
+      <div class="pv">${p.priced ? usd(p.value).replace('$', p.value < 0 ? '−$' : '$') : '<span class="dim">–</span>'} <a class="go" href="${esc(p.url)}" target="_blank" rel="noopener" title="Open in ${esc(p.protocol)}">↗</a></div>
+      <div class="parts">${p.parts.map(x => `<span class="${x.role === 'borrowed' ? 'neg' : ''}">${ROLE[x.role] ? ROLE[x.role] + ' ' : ''}<b>${amt(x.amount)} ${esc(x.symbol)}</b>${x.value != null ? ' ' + usd(Math.abs(x.value)) : ''}</span>`).join('')}</div>
+    </div>`).join('')
+      + (small ? `<p class="getdgz">${small} small position${small > 1 ? 's' : ''} under $1 hidden · <a href="#" data-dust>show</a></p>` : '')
+      + (!c.positions.length ? '<p class="getdgz">No Ekubo, Vesu or staking positions found.</p>' : '')
+      + (c.defiFailed.length ? `<p class="getdgz">⚠ Couldn't read ${esc(c.defiFailed.join(', '))} right now, those positions are missing. Refresh in a minute.</p>` : '');
+  }
+  $('pDefi')?.addEventListener('click', e => { if (e.target.closest('[data-dust]')) { e.preventDefault(); $('dust').checked = false; render(); } });
+
   function render() {
     if (view.startsWith('b:') && !bundleOf(view.slice(2))) view = 'all';
     if (view.startsWith('w:') && !st.wallets.some(w => 'w:' + w.a === view)) view = 'all';
@@ -430,10 +481,12 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
     renderWallets();
     const any = st.wallets.length > 0; $('summary').hidden = $('results').hidden = !any; if (!any) return;
     const c = combined(), real = c.tokens.filter(t => t.counted), rest = c.tokens.filter(t => !t.counted);
-    const total = real.reduce((s, t) => s + t.value, 0), errs = c.addrs.filter(a => data[a]?.error);
+    lastDefi = c.inDefi;
+    const walletUsd = real.reduce((s, t) => s + t.value, 0), total = walletUsd + c.defiUsd, errs = c.addrs.filter(a => data[a]?.error);
     $('sTotal').textContent = usd(total);
     $('shareBtn').hidden = !(total > 0) || c.loading;
     const mv = c.loading ? null : dayMove(real);
+    renderDefi(c);
     $('sChg').innerHTML = mv ? `<span class="${mv.usd >= 0 ? 'up' : 'down'}">${mv.usd >= 0 ? '▲ +' : '▼ −'}${usd(Math.abs(mv.usd))} (${pct(mv.pct)})</span> <small>24h</small>` : '';
     const al = total > 0 && !c.loading ? allocOf(real, total) : [];
     $('alloc').hidden = !al.length; $('alloc').innerHTML = al.map(p => `<i style="width:${p.p}%;background:${p.c}" title="${esc(p.s)} ${p.p.toFixed(1)}%"></i>`).join('');
@@ -441,6 +494,7 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
     const nftOn = !!c.nfts; $('nftStat').hidden = $('nftTab').hidden = !nftOn; $('summary').classList.toggle('two', !nftOn); if (!nftOn && tab === 'nfts') tab = 'tokens';
     $('tools').hidden = tab !== 'tokens' || !c.tokens.length;
     $('sTotalSub').innerHTML = c.loading ? '<span class="loading"></span>Scanning…' : errs.length ? `⚠ Couldn't refresh ${errs.map(a => esc(nameOf(st.wallets.find(w => w.a === a) || { a }))).join(', ')}${errs.some(a => data[a]?.stale) ? ' (showing earlier numbers)' : ''} · <a href="#" data-retry>retry</a>` : c.delayed ? '⏳ Some prices are delayed (busy price feed), refresh in a minute' : c.addrs.length > 1 ? `across ${c.addrs.length} wallets${view.startsWith('b:') ? ' in ' + esc(bundleOf(view.slice(2)).name) : ''}` : '';
+    if (c.positions.length && !c.loading && !errs.length) $('sTotalSub').innerHTML = (`wallet ${usd(walletUsd)} · DeFi ${usd(c.defiUsd).replace('$', c.defiUsd < 0 ? '−$' : '$')}` + ($('sTotalSub').innerHTML ? ' · ' + $('sTotalSub').innerHTML : ''));
     $('sTokens').textContent = real.length; $('sTokSub').textContent = rest.length ? `+${rest.length} unpriced / spam` : '';
     $('sNfts').textContent = c.nfts ? c.nfts.reduce((s, n) => s + (n.count || 1), 0) : '–'; $('sNftSub').textContent = c.nfts ? `${c.nfts.length} collections` : 'not connected';
     $('perWalletBox').hidden = c.addrs.length < 2; $('perWallet').checked = perWallet;
@@ -469,7 +523,7 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
     if (!loadQ.some(x => x.a === a)) loadQ.push({ a, fresh, tries: 0 }); pumpLoad();
   }
   function pumpLoad() {
-    while (loadBusy < 2 && loadQ.length) { const job = loadQ.shift(); loadBusy++; loadOne(job).finally(() => { loadBusy--; pumpLoad(); }); }
+    while (loadBusy < 5 && loadQ.length) { const job = loadQ.shift(); loadBusy++; loadOne(job).finally(() => { loadBusy--; pumpLoad(); }); }
   }
   async function loadOne(job) {
     const { a, fresh } = job, keep = data[a]?.tokens ? data[a] : null; // last good numbers stay on screen if this fails
@@ -562,7 +616,7 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
 
   // share card: "My Starknet bag", drawn on a canvas in the page (total, 24h, allocation, top 3), amounts optional
   function bagNow() {
-    const c = combined(), real = c.tokens.filter(t => t.counted && t.value > 0), total = real.reduce((s, t) => s + t.value, 0);
+    const c = combined(), real = c.tokens.filter(t => t.counted && t.value > 0), total = real.reduce((s, t) => s + t.value, 0) + c.defiUsd;
     return { total, mv: dayMove(real), al: total > 0 ? allocOf(real, total) : [], top: real.slice().sort((a, b) => b.value - a.value).slice(0, 3), dgz: real.find(t => norm(t.address) === DGZ) };
   }
   async function drawCard() {

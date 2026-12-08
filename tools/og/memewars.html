@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="og.css">
+<style>
+.card { background: radial-gradient(50% 70% at 78% 48%, #2a0c0d 0%, #120708 50%, #070506 78%); }
+.main { position: absolute; left: 60px; top: 120px; width: 560px; }
+.main .title { font-size: 150px; }
+.main .kicker { margin: 20px 0 30px 4px; line-height: 1.5; letter-spacing: 0.3em; }
+.vs { position: absolute; right: 70px; top: 64px; width: 470px; }
+.duel { display: flex; align-items: center; justify-content: space-between; margin-bottom: 26px; }
+.duel img { width: 180px; height: 180px; border-radius: 50%; object-fit: cover; border: 5px solid #ece4dc; box-shadow: 0 0 40px rgba(255, 43, 43, 0.45); }
+.duel img.b { border-color: #ff2b2b; }
+.duel b { font: 400 76px Anton, sans-serif; color: #ff2b2b; text-shadow: 0 0 30px rgba(255, 43, 43, 0.7); }
+.board { background: #0f0909; border: 2px solid #2c1a1b; padding: 16px 20px; }
+.row { display: grid; grid-template-columns: 26px 38px 1fr 112px; align-items: center; gap: 12px; padding: 7px 0; font: 700 19px Archivo, sans-serif; }
+.row + .row { border-top: 1px solid #241617; }
+.row .n { font: 400 24px Anton, sans-serif; color: #8f8079; }
+.row:first-child .n { color: #ffd23f; }
+.row img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; }
+.bar { height: 12px; background: #241617; position: relative; }
+.bar i { position: absolute; inset: 0 auto 0 0; background: #ff2b2b; box-shadow: 0 0 12px rgba(255, 43, 43, 0.6); }
+.row .p { text-align: right; font: 400 22px Anton, sans-serif; }
+</style>
+<div class="card grain">
+  <div class="logo" style="left:60px;top:44px"><img src="/favicon-64.png" alt="">DEGENZ KART</div>
+  <div class="main">
+    <div class="title">MEME<br><em>WARS</em></div>
+    <div class="kicker">Pick a coin. Race for it.<br>One winner a week.</div>
+    <div class="chips"><span class="chip hot">Free</span><span class="chip">Weekly map</span><span class="chip">Medal points</span></div>
+  </div>
+  <div class="vs">
+    <div class="duel"><img src="/racers/degenz.png" alt=""><b>VS</b><img class="b" src="/racers/slay.png" alt=""></div>
+    <div class="board">
+      <div class="row"><span class="n">1</span><img src="/racers/degenz.png" alt=""><span class="bar"><i style="width:92%"></i></span><span class="p">$DEGENZ</span></div>
+      <div class="row"><span class="n">2</span><img src="/racers/slay.png" alt=""><span class="bar"><i style="width:78%"></i></span><span class="p">$SLAY</span></div>
+      <div class="row"><span class="n">3</span><img src="/racers/brother.jpg" alt=""><span class="bar"><i style="width:61%"></i></span><span class="p">$BROTHER</span></div>
+    </div>
+  </div>
+  <div class="strip">BACK YOUR COIN <i>✦</i> VERIFIED RUNS ONLY <i>✦</i> WINNER EVERY MONDAY <i>✦</i> AWOOOOO</div>
+</div>
