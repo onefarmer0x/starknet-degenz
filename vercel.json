@@ -11,6 +11,10 @@
     "api/events.js": {
       "maxDuration": 60,
       "includeFiles": "{api/_fonts/**,kart-sim.js,kart-maps.json,tools/kart-result-sign.js}"
+    },
+    "api/memewars.js": {
+      "maxDuration": 30,
+      "includeFiles": "{kart-sim.js,kart-maps.json,kart-medals.json}"
     }
   },
   "rewrites": [

@@ -21,6 +21,7 @@ http.createServer((req, res) => {
   { const m = req.url.match(/^\/s\/([\w.]+)$/); if (m) req.url = '/api/events?ss=' + m[1]; }
   if (req.url.split('?')[0] === '/api/runner') return require('./api/runner.js')(req, res);
   if (req.url.split('?')[0] === '/api/events') return require('./api/events.js')(req, res);
+  if (req.url.split('?')[0] === '/api/memewars') return require('./api/memewars.js')(req, res);
   // local only (Vercel never runs server.js): the kart-sim harness saves map + recorded-run fixtures from the browser
   const fx = req.method === 'POST' && req.url.match(/^\/__kartsim\/fixture\/([a-z0-9-]{1,40})$/);
   if (fx) { let b = ''; req.on('data', c => { b += c; if (b.length > 20e6) req.destroy(); }); req.on('end', () => { const dir = path.join(__dirname, 'tools', 'kartsim', 'fixtures'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, fx[1] + '.json'), b); res.writeHead(200); res.end('ok'); }); return; }
