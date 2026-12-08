@@ -488,17 +488,19 @@ body.has-touch .hud .item { display: none; }
   html .joy .arr { font-size: 13px; }
   html .banner { font-size: 56px; } html .msg { font-size: 16px; }
 }
-}
 /* compact start card, same shape as the pause menu */
 html #scrTitle { display: grid; grid-template-columns: 1fr; grid-template-rows: 1fr; place-items: center; padding: 16px; }
-.start-card { width: min(400px, 100%); margin: auto; padding: 16px 18px; display: grid; gap: 10px; }
+.start-card { width: min(400px, 100%); margin: auto; padding: 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; box-sizing: border-box; }
+.start-card > *, .start-card .me-row > *, .start-card .lvlcard .top > * { min-width: 0; }
+.start-card .lvlcard .top > span:last-child { white-space: nowrap; flex: none; }
 .start-card .logo { grid-column: auto; font-size: clamp(38px, 7vw, 54px); margin: -4px 0 4px; }
 .start-card .logo .a, .start-card .logo .b { -webkit-text-stroke: 3px var(--ink); text-shadow: 4px 4px 0 var(--ink), 7px 7px 0 var(--red); }
 .start-card .me-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .start-card .me-card img { width: 42px; height: 42px; }
 .start-card .btn.play { font-size: clamp(38px, 6vw, 52px); padding: 2px 20px; }
 .start-card .btn.play::before { border-left-width: 26px; border-top-width: 17px; border-bottom-width: 17px; }
-.start-card .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.start-card .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.start-card .row2 > .btn { min-width: 0; }
 .start-card .minirow { display: flex; justify-content: center; gap: 8px; }
 .start-card .acct { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
 .start-card .acct .who { font: 800 14px var(--ui); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
