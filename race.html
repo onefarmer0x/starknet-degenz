@@ -8,13 +8,16 @@
 <meta name="theme-color" content="#2b2350">
 <meta property="og:title" content="Degenz Kart">
 <meta property="og:description" content="Kart racing and arena battles with Starknet memecoin mascots. Create a room, share the code, smash your friends.">
-<meta property="og:image" content="https://www.starknetdegenz.fun/og-home.png">
+<meta property="og:image" content="https://www.starknetdegenz.fun/og-race.png?v=1">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Degenz Kart: a wolf driver in a yellow kart on the start straight, with Tournaments, Ghosts and Multiplayer">
 <meta property="og:url" content="https://www.starknetdegenz.fun/race">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@StarknetDegenz">
 <meta name="twitter:title" content="Degenz Kart">
 <meta name="twitter:description" content="Kart racing and arena battles with Starknet memecoin mascots. Create a room, share the code, smash your friends.">
-<meta name="twitter:image" content="https://www.starknetdegenz.fun/og-home.png">
+<meta name="twitter:image" content="https://www.starknetdegenz.fun/og-race.png?v=1">
 <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -4895,6 +4898,7 @@ window.__kart = { tick: (secs, dt = 1 / 60) => { for (let t = 0; t < secs; t += 
 setWorld(); renderLobby(); renderSettings(); applyGfx();
 // invite links: ?room=CODE opens the join screen straight away
 if (new URLSearchParams(location.search).has('tournaments')) setTimeout(() => $('btnEvents').click(), 300); // from the game hub
+if (new URLSearchParams(location.search).has('memewars')) setTimeout(() => $('btnMW').click(), 300); // share link /race?memewars
 { const t = new URLSearchParams(location.search).get('t'); if (t && /^[A-Za-z2-9]{6}$/.test(t)) setTimeout(() => evOpen(t.toUpperCase()), 300); }
 { const q = new URLSearchParams(location.search).get('room'); if (q) { show('scrJoin'); $('joinCode').value = q.toUpperCase(); setTimeout(() => joinRoom(q), 300); } }
 requestAnimationFrame(t => { last = t; frame(t); });
