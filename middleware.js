@@ -1,7 +1,7 @@
-// Vercel Routing Middleware: Degenz Kart (and its Sepolia test page) sits behind a password while paid
+// Vercel Routing Middleware: the Degenz Kart Sepolia test page sits behind a password while paid
 // tournaments are tested. Browsers show their own sign-in box (HTTP Basic auth) and remember it for the session.
 // Only a SHA-256 of "user:password" is kept here.
-export const config = { matcher: ['/race', '/race.html', '/memewars', '/memewars.html', '/kart-sepolia', '/kart-sepolia.html', '/e/:id'] };
+export const config = { matcher: ['/kart-sepolia', '/kart-sepolia.html'] };
 
 const LOCK = 'f5fff5d3bec2a4e533d2e1f253b5656d833e5bd1c1c9bff325bea2966c51e735';
 

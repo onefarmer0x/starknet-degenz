@@ -38,11 +38,5 @@
       "source": "/e/:id",
       "destination": "/api/events?share=:id"
     }
-  ],
-  "crons": [
-    {
-      "path": "/api/events?cron=1",
-      "schedule": "0 6 * * *"
-    }
   ]
 }
