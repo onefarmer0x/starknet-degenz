@@ -489,6 +489,7 @@ html #scrTitle { display: grid; grid-template-columns: 1fr; grid-template-rows: 
 .start-card .btn.play { font-size: clamp(38px, 6vw, 52px); padding: 2px 20px; }
 .start-card .btn.play::before { border-left-width: 26px; border-top-width: 17px; border-bottom-width: 17px; }
 .start-card .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.start-card .minirow { display: flex; justify-content: center; gap: 8px; }
 .start-card .recs { display: grid; gap: 8px; }
 .start-card .hint { margin: 0; text-align: center; }
 @media (max-height: 560px) { .start-card { gap: 7px; padding: 10px 14px; } .start-card .logo { font-size: 32px; margin: 0; } .start-card .field .lbl { display: none; } .start-card .hint { display: none; } }
@@ -524,17 +525,16 @@ html .maps-head b { font-size: 22px; }
     </div>
     <div class="field"><label class="lbl" for="cfgName">Your name</label><input class="input" id="cfgName" maxlength="14" placeholder="Wolf" autocomplete="off"></div>
     <div class="lvlcard" id="lvlCard"></div>
-    <button class="btn yellow play" id="btnPlay" type="button">PLAY</button>
-    <div class="row2"><button class="btn" id="btnCreate" type="button">Create room</button><button class="btn" id="btnJoin" type="button">Join</button></div>
-    <button class="btn openrooms" id="btnOpenRooms" type="button">🌐 Open rooms <small id="openCount"></small></button>
+    <button class="btn yellow play" id="btnPlay" type="button">RACE</button>
+    <button class="btn openrooms" id="btnOpenRooms" type="button">👥 Play with friends <small id="openCount"></small></button>
     <button class="btn openrooms" id="btnEvents" type="button">🏆 Tournaments <small id="evCount"></small></button>
-    <div class="row2"><button class="btn" id="btnArsenal" type="button">🔫 Arsenal</button><button class="btn" id="btnRecords" type="button" aria-expanded="false">🏆 Records</button></div>
+    <div class="minirow"><button class="btn small" id="btnRecords" type="button" aria-expanded="false">📊 Records</button><button class="btn small" id="btnArsenal" type="button">🔫 Arsenal</button></div>
     <div class="recs" id="recs" hidden>
       <div class="world" id="xpBoard"><h4 style="display:flex;align-items:center;gap:8px">⭐ XP leaders <select class="xpsel" id="xpMap" aria-label="XP leaderboard map"></select></h4><div class="empty">Loading…</div></div>
       <div class="best" id="bestLine">No races yet. Go smash something.</div>
       <div class="world" id="worldLobby"><h4>🏆 World records</h4><div class="empty">Loading…</div></div>
     </div>
-    <p class="hint">PLAY is you vs bots. CREATE ROOM gives you a code for up to 12 players.</p>
+    <p class="hint">RACE is you vs bots. Free, no wallet needed.</p>
   </div>
 </section>
 <div class="corner" id="lobbyCorner">
@@ -651,7 +651,7 @@ html .maps-head b { font-size: 22px; }
 <section class="screen modal" id="scrJoin" hidden>
   <div class="panel modal-card" role="dialog" aria-labelledby="joinTitle" style="width:min(520px,100%)">
     <button class="btn red round close" data-close type="button" aria-label="Close">✕</button>
-    <h2 class="t" id="joinTitle">Join a room</h2>
+    <h2 class="t" id="joinTitle">Play with friends</h2>
     <div class="jtabs" role="tablist"><button class="jtab" role="tab" data-jt="open" aria-selected="true">🌐 Open rooms</button><button class="jtab" role="tab" data-jt="code" aria-selected="false">🔑 Enter code</button></div>
     <div id="jtOpen" style="display:grid;gap:10px">
       <button class="btn yellow" id="btnQuick" type="button">⚡ Quick match</button>
@@ -662,6 +662,7 @@ html .maps-head b { font-size: 22px; }
     <input class="input" id="joinCode" maxlength="9" placeholder="WOLF-7K2Q" autocomplete="off" spellcheck="false" style="text-transform:uppercase;text-align:center;font-size:32px;letter-spacing:.08em">
     <button class="btn yellow" id="btnJoinGo" type="button">Join</button>
     </div>
+    <button class="btn" id="btnCreate" type="button">➕ Create a private room</button>
     <p class="status" id="joinStatus"></p>
   </div>
 </section>
@@ -771,8 +772,8 @@ html .maps-head b { font-size: 22px; }
 </div>
 <div class="panel" id="toast" role="status"></div>
 
-<script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="/vendor/three-0.158.0.min.js"></script>
+<script src="/vendor/peerjs-1.5.4.min.js"></script>
 <script src="/kart-sim.js"></script>
 <script src="/account.js" defer></script>
 <script>
@@ -2740,6 +2741,8 @@ function simAttach(k, slot) {
   simMap = KartSim.loadMap(SIM_MAPS[curMap]);
   k.simK = KartSim.start(simMap, KartSim.driverStats({ id: d.id }), slot, att.seed);
   k.simLog = { v: 2, map: curMap, laps: LAPS, slot, driver: { id: d.id }, attempt: att.token ?? null, inputs: [] };
+  k.simSeed = att.seed;
+  ghostsAttach();
   return '';
 }
 function simDrive(k, throttle, brake, steer, wantDrift) {
@@ -2755,11 +2758,50 @@ function simDrive(k, throttle, brake, steer, wantDrift) {
   k.m.rotation.y = k.heading + (k.drifting ? k.driftDir * 0.38 : 0);
   if (s.lap !== lap0) { const up = s.lap > lap0; k.lap = s.lap; if (up) onLap(k); }
   k.progress = k.lap * N + k.idx;
-  if (k.lap >= LAPS && L.finishSteps == null) L.finishSteps = s.f;
+  ghostsStep();
+  if (k.lap >= LAPS && L.finishSteps == null) { L.finishSteps = s.f; ghostSavePB(k); }
   return k.drifting ? k.driftDir * (0.75 + 0.55 * (steer * k.driftDir + 1) / 2) : steer;
 }
 // the run log for the server (evSelfReport sends this): null when your kart isn't sim-driven this race
 window.__kartRunLog = () => { const k = ME(); if (!k?.simLog) return null; const L = k.simLog; return { v: 2, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, band: KartSim.RANKED.band, offCap: KartSim.RANKED.offCap, rocket: 0, attempt: L.attempt, steps: L.inputs.length, finishSteps: L.finishSteps ?? null, rle: KartSim.encode(L.inputs) }; };
+// ---- ghosts: verified runs replayed beside you by the same sim, see-through and with no contact. Sources:
+// window.__kartGhosts = [{ name, log, seed }] (an event's top runs, set by the event code before the start) and your
+// own best ranked run on this map and lap count (localStorage). Ghosts step once per sim step, so they are frame-exact.
+let ghosts = [];
+const ghostKey = () => `kartGhost:${curMap}:${LAPS}`;
+function ghostsClear() { for (const g of ghosts) scene.remove(g.m); ghosts = []; }
+function ghostsAttach() {
+  ghostsClear();
+  const src = Array.isArray(window.__kartGhosts) ? window.__kartGhosts.slice(0, 3) : [];
+  try { const pb = JSON.parse(localStorage.getItem(ghostKey()) || 'null'); if (pb) src.push({ name: 'Your best', ...pb }); } catch {}
+  for (const g of src) {
+    const L = g?.log, r = L && BUILTIN.find(d => d.id === L.driver?.id);
+    if (!r || L.map !== curMap || L.laps !== LAPS || !Number.isInteger(g.seed) || !Number.isInteger(L.slot) || !Array.isArray(L.rle)) continue;
+    const m = buildKart(r, null, false);
+    m.traverse(o => { if (!o.material) return; const fade = x => { x = x.clone(); x.transparent = true; x.opacity = 0.35; x.depthWrite = false; return x; }; o.material = Array.isArray(o.material) ? o.material.map(fade) : fade(o.material); });
+    scene.add(m);
+    ghosts.push({ name: g.name || r.name, m, s: KartSim.start(simMap, KartSim.driverStats({ id: r.id }), L.slot, g.seed), inputs: KartSim.decode(L.rle), i: 0 });
+  }
+  if (ghosts.length) logEvent('👻 Racing ' + ghosts.map(g => g.name).join(', '));
+}
+function ghostsStep() {
+  const KS = KartSim, S = KS.S;
+  for (const g of ghosts) {
+    if (g.i < g.inputs.length && g.s.lap < LAPS) { const [b, st] = g.inputs[g.i++]; KS.step(simMap, g.s, b, st, KS.RANKED.band, KS.RANKED.offCap); }
+    g.m.position.set(g.s.x / S, g.s.y / S, g.s.z / S); g.m.rotation.y = g.s.h / KS.RAD + (g.s.drifting ? g.s.driftDir * 0.38 : 0);
+    g.m.visible = g.s.lap < LAPS;
+  }
+}
+// keeps your fastest finished ranked run per map and lap count as your own ghost
+function ghostSavePB(k) {
+  const L = k.simLog; if (!L || L.finishSteps == null || !Number.isInteger(k.simSeed)) return;
+  try {
+    const old = JSON.parse(localStorage.getItem(ghostKey()) || 'null');
+    if (old && old.steps <= L.finishSteps) return;
+    const log = { v: 2, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, rle: KartSim.encode(L.inputs.slice(0, L.finishSteps)) };
+    localStorage.setItem(ghostKey(), JSON.stringify({ log, seed: k.simSeed, steps: L.finishSteps }));
+  } catch {}
+}
 function stepKart(k, dt) {
   const r = !k.human && botStats ? { ...k.r, spd: botStats.spd, acc: botStats.acc } : k.r;
   if (k.rolling > 0 && (k.rolling -= dt) <= 0) {
@@ -3703,7 +3745,6 @@ function startGame(opts = {}) {
   });
   { const hum = karts.filter(k => k.human); botStats = hum.length ? { spd: hum.reduce((s, k) => s + k.r.spd, 0) / hum.length, acc: hum.reduce((s, k) => s + k.r.acc, 0) / hum.length } : null; }
   // ranked / tournament: your own kart runs on kart-sim.js (see simDrive); slot = the grid slot makeKart used
-  if (rankedRace()) { const me = karts[meIdx]; if (me && !me.remote) { const why = simAttach(me, roster.length - 1 - meIdx); if (why) logEvent('⚠️ ' + why + ': this race is unranked for you'); } }
   finishOrder = []; raceT = 0; countdown = 3.999; state = 'countdown'; raceEndAt = 0;
   bumpFreeUntil = performance.now() + 9000; karts.forEach(k => k.noBumpUntil = 0); // 4 s countdown + 5 s
   Object.assign(bonus, { xp: 0, combo: 0, comboT: -9, best: 0, boostT: 0, list: {} }); $('hXpBoost').hidden = true;
@@ -3712,6 +3753,8 @@ function startGame(opts = {}) {
   updateCamera(0, true);
   $('hFeed').innerHTML = ''; setItemHud(null); $('hDead').hidden = true; $('hMsg').style.opacity = 0;
   battleLog.length = 0; $('hLogList').innerHTML = '';
+  // ranked: after the battle log is cleared, so its notes (unranked reason, ghosts) stay visible
+  if (rankedRace()) { const me = karts[meIdx]; if (me && !me.remote) { const why = simAttach(me, roster.length - 1 - meIdx); if (why) logEvent('⚠️ ' + why + ': this race is unranked for you'); } }
   logEvent(mode === 'arena' ? `${MAPS_BY[curMap].icon} ${mapName(curMap)}: ${karts.length} karts, ${matchLen / 60} min` : `${MAPS_BY[curMap].icon} ${mapName(curMap)}: ${karts.length} karts, ${LAPS} lap${LAPS > 1 ? 's' : ''}`);
   if (net) logEvent(`🎮 Room ${net.code}: ${karts.filter(k => k.human).length} player${karts.filter(k => k.human).length > 1 ? 's' : ''}`);
   $('btnInvite').hidden = !net;
@@ -4268,7 +4311,6 @@ $('btnUnstick').addEventListener('click', () => {
 });
 $('btnSettings').addEventListener('click', () => { renderSettings(); show('scrSettings'); });
 $('btnCreate').addEventListener('click', () => { initAudio(); createRoom(); });
-$('btnJoin').addEventListener('click', () => { $('joinStatus').textContent = ''; show('scrJoin'); joinTab('code'); });
 $('btnJoinGo').addEventListener('click', () => joinRoom($('joinCode').value));
 $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom($('joinCode').value); });
 $('maps').addEventListener('click', e => {
@@ -4317,7 +4359,7 @@ function resume() { if (state.startsWith('paused:')) state = state.slice(7); sho
 // leave the current game and clean the world up
 function quitGame(to) {
   state = 'title';
-  karts.forEach(k => scene.remove(k.m)); karts = []; meIdx = 0;
+  karts.forEach(k => scene.remove(k.m)); karts = []; meIdx = 0; ghostsClear();
   [...hazards, ...projectiles, ...fx].forEach(h => scene.remove(h.m)); hazards.length = projectiles.length = fx.length = 0; flashPool.forEach(L => { L.intensity = 0; });
   clearNetMeshes();
   if (audio) audio.g.gain.value = 0;

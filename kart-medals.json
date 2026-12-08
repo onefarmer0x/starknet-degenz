@@ -1,0 +1,34 @@
+{
+ "_note": "Proposed per-map medal times (ms) for a 3-lap ranked run (pinned physics, roster drivers). author = best of a tuned autopilot sweep in kart-sim (all drivers, launchy fastest); gold +5%, silver +12%, bronze +25%. One recorded human lap on night was 20.8 s, about silver pace over 3 laps. Proposal: re-tune after real Sepolia runs.",
+ "laps": 3,
+ "bonfire": {
+  "author": 46825,
+  "gold": 49170,
+  "silver": 52450,
+  "bronze": 58540
+ },
+ "night": {
+  "author": 52075,
+  "gold": 54680,
+  "silver": 58330,
+  "bronze": 65100
+ },
+ "halloween": {
+  "author": 53725,
+  "gold": 56420,
+  "silver": 60180,
+  "bronze": 67160
+ },
+ "chain": {
+  "author": 55517,
+  "gold": 58300,
+  "silver": 62180,
+  "bronze": 69400
+ },
+ "quantum": {
+  "author": 62758,
+  "gold": 65900,
+  "silver": 70290,
+  "bronze": 78450
+ }
+}
