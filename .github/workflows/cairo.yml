@@ -1,4 +1,5 @@
-# Builds and tests the Cairo contracts with the pinned Scarb (2.11.4). Windows Smart App Control blocks the unsigned
+# SEPOLIA-ONLY BRANCH: builds degenz_kart with Scarb 2.22.0 (Sepolia declares need Sierra 1.10). Mainnet uses 2.11.4.
+# Builds and tests the Cairo contracts. Windows Smart App Control blocks the unsigned
 # scarb.exe on the dev machine, so this is where contracts/degenz_kart gets compiled and tested.
 name: cairo
 on:
@@ -12,12 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        pkg: [degenz_kart, degenz_badges]
+        pkg: [degenz_kart]
     steps:
       - uses: actions/checkout@v4
       - uses: software-mansion/setup-scarb@v1
         with:
-          scarb-version: '2.11.4'
+          scarb-version: '2.22.0'
       - name: scarb test
         working-directory: contracts/${{ matrix.pkg }}
         run: scarb test
@@ -28,5 +29,5 @@ jobs:
         if: matrix.pkg == 'degenz_kart'
         uses: actions/upload-artifact@v4
         with:
-          name: degenz_kart-classes
+          name: degenz_kart-classes-sepolia-cairo222
           path: contracts/degenz_kart/target/dev/*.json

@@ -3,17 +3,19 @@ name = "degenz_kart"
 version = "0.1.0"
 edition = "2024_07"
 
-# Same pins as contracts/degenz_badges: OpenZeppelin 2.0.0 is the release built for Cairo 2.11.4.
+# SEPOLIA-ONLY BUILD (branch kart-v3-sepolia-cairo222). Since 2026-11-25 Sepolia accepts declares only for Sierra
+# 1.10 (Cairo 2.22). Mainnet keeps the audited 2.11.4 + OpenZeppelin 2.0.0 build on kart-v3-mainnet.
 [dependencies]
-starknet = "2.11.4"
-openzeppelin_token = "=2.0.0"
-openzeppelin_access = "=2.0.0"
-openzeppelin_introspection = "=2.0.0"
-openzeppelin_utils = "=2.0.0"
+starknet = "2.22.0"
+openzeppelin_token = "=4.0.1"
+openzeppelin_access = "=4.0.1"
+openzeppelin_introspection = "=4.0.1"
+openzeppelin_interfaces = "=2.2.0"
+openzeppelin_utils = "=2.2.0"
 
 # Tests run with Scarb's built-in runner: `scarb test`. (snforge is not needed.)
 [dev-dependencies]
-cairo_test = "2.11.4"
+cairo_test = "2.22.0"
 
 [[target.starknet-contract]]
 sierra = true

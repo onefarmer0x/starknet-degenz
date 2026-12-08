@@ -3,8 +3,8 @@
 use core::ec::stark_curve::{GEN_X, GEN_Y, ORDER};
 use core::ec::{EcPointTrait, NonZeroEcPoint};
 use core::math::{u256_inv_mod, u256_mul_mod_n};
-use openzeppelin_token::erc20::interface::{IERC20Dispatcher, IERC20DispatcherTrait};
-use openzeppelin_token::erc721::interface::{IERC721Dispatcher, IERC721DispatcherTrait};
+use openzeppelin_interfaces::erc20::{IERC20Dispatcher, IERC20DispatcherTrait};
+use openzeppelin_interfaces::erc721::{IERC721Dispatcher, IERC721DispatcherTrait};
 use starknet::syscalls::deploy_syscall;
 use starknet::testing::{set_block_timestamp, set_chain_id, set_contract_address};
 use starknet::{ContractAddress, SyscallResultTrait};
