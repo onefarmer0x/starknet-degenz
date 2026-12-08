@@ -25,7 +25,7 @@ const cmd = process.argv[2], yes = process.argv.includes('--yes');
 const fail = m => { console.error(m); process.exit(1); };
 if (!['check', 'deploy'].includes(cmd) || !['mainnet', 'sepolia'].includes(net)) fail('Usage: node tools/kart-mainnet-deploy.js check|deploy --network mainnet|sepolia [--yes]');
 const E = process.env;
-const RPC = E.KART_RPC || (net === 'mainnet' ? null : 'https://starknet-sepolia-rpc.publicnode.com');
+const RPC = (E.KART_RPC || '').split(',')[0].trim() || (net === 'mainnet' ? null : 'https://starknet-sepolia-rpc.publicnode.com');
 if (!RPC) fail('Set KART_RPC to your mainnet node (RPC 0.9+, e.g. an Alchemy v0_9 URL). Public mainnet nodes rate-limit after a few calls.');
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const DEGENZ = '0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100';

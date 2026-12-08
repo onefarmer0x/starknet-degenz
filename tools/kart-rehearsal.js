@@ -23,7 +23,7 @@ const { RpcProvider, Account } = require('starknet11');
 const KS = require('../kart-sim.js'), MAPS = require('../kart-maps.json');
 const events = require('../api/events.js'), CH = require('../api/_chain.js');
 const kv = (globalThis.__pfauth ||= { kv: new Map() }).kv;
-const provider = new RpcProvider({ nodeUrl: process.env.KART_RPC || 'https://starknet-sepolia-rpc.publicnode.com' });
+const provider = new RpcProvider({ nodeUrl: (process.env.KART_RPC || '').split(',')[0].trim() || 'https://starknet-sepolia-rpc.publicnode.com' });
 const acct = w => new Account({ provider, address: process.env[`KART_${w}_ADDRESS`], signer: process.env[`KART_${w}_KEY`] });
 const P = [acct('DEPLOYER'), acct('PLAYER2')];
 const norm = a => '0x' + BigInt(a).toString(16).padStart(64, '0');

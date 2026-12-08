@@ -133,7 +133,7 @@ async function checkAttempt(tok, e, wallet) {
   if (!fresh) return { ok: false, reason: 'attempt already used' };
   return { ok: true, seed: seedOf(id, w, n) };
 }
-const CH = () => { const c = require('./_chain.js'); if (!c.__locked) { c.__locked = true; c.setRelayerLock?.(relayerLock); } return c; }; // onchain side, loaded only when used
+const CH = () => { const c = require('./_chain.js'); if (!c.__locked) { c.__locked = true; c.setRelayerLock?.(relayerLock); c.setSharedCache?.({ get: async k => (await kv(['GET', k]))[0], set: (k, v, ms) => kv(['SET', k, v, 'PX', String(ms)]) }); } return c; }; // onchain side, loaded only when used
 // every relayer tx goes through one global lock, so server instances never collide on the relayer's nonce
 async function relayerLock(fn) {
   const tok = crypto.randomBytes(8).toString('hex');

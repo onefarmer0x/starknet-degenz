@@ -117,11 +117,41 @@ events then take at most 4 players). Raise the caps later with `set_token_cap` f
 | `KART_SIGNER_KEY` | new, from step 3 |
 | `KART_RESULT_KEY` | new, from step 3 |
 | `KART_RELAYER_ADDRESS` / `KART_RELAYER_KEY` | the new relayer |
-| `KART_RPC` | **required on mainnet** (the server stays off without it). Must speak **RPC 0.9+** (e.g. an Alchemy `…/starknet/version/rpc/v0_9/…` URL): starknet.js 11 needs it. Use a **separate Alchemy app** from the portfolio's `STARKNET_RPC`. A 12-player event peaks around 12 calls/s, at the free tier's limit, so switch that account to pay-as-you-go (≈ $0.15 per tournament). |
+| `KART_RPC` | **required on mainnet**: a comma-separated list of nodes, tried in order (see "Nodes" below). Each must speak RPC 0.9+. |
 | `KART_KARTS` | optional (kart NFTs) |
 | `KART_PAID_CREATORS` | **required on mainnet**: comma-separated wallets allowed to create paid events (yours). The relayer pays gas for every create, settle and mint, so an open create button could drain it. Free events stay open to everyone. |
 | `KART_PAID` | leave unset to run; `off` = kill switch |
 | `CRON_SECRET` | a long random value. Protects the sweep endpoint (`/api/events?cron=1`). |
+
+### Nodes (KART_RPC): free plans with failover
+
+The server reads the chain through a short **shared cache** (Redis, 5-10 s): an event's player count, pool and status,
+its entrant wallets, and each wallet's tournament list. Every viewer and server instance shares one read, so RPC traffic
+no longer grows with the number of people watching. A live event costs about one read every few seconds, plus ~50 calls
+for its own transactions. Payout, cancel and refund decisions always read fresh.
+
+On top of that, `KART_RPC` takes several nodes. A node that rate-limits, times out or errors sits out for 30 s and the
+next one answers (Vercel logs `kart-rpc-failover`). A transaction is sent through one node that answered just before,
+and is never re-sent through another (that could create a duplicate event).
+
+Free plans to stack (each needs a free sign-up; you create the accounts and paste the URLs into Vercel):
+
+| Node | Free plan (from their docs, Dec 2026) | URL shape |
+|---|---|---|
+| Alchemy (a **new app**, not the portfolio's) | 30M compute units/month, ~15 req/s | `https://starknet-mainnet.g.alchemy.com/starknet/version/rpc/v0_9/<key>` |
+| Chainstack Developer | 3M requests/month, 25 req/s | from the Chainstack console (Starknet mainnet node) |
+| Infura | 3M credits/day, 500 credits/s | `https://starknet-mainnet.infura.io/v3/<key>` |
+| publicnode (no key, no guarantee) | measured 120/120 at 12 req/s on 2026-12-08, but down earlier that day | `https://starknet-rpc.publicnode.com` |
+
+Example: `KART_RPC=https://starknet-mainnet.g.alchemy.com/starknet/version/rpc/v0_9/KEY1,https://…chainstack…,https://starknet-rpc.publicnode.com`
+(publicnode last, as the fallback).
+
+Check a URL's RPC version (must say 0.9 or later):
+
+```powershell
+curl.exe -s URL -H "content-type: application/json" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"starknet_specVersion\"}'
+```
+Dead public nodes as of 2026-12-08: Blast, Lava, Nethermind free RPC; zan.top (starknet.js's default) drops calls under load.
 
 ### The settlement sweep (required)
 

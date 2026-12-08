@@ -12,7 +12,7 @@ for (const line of fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split(/\r?\n
 const E = process.env;
 if (E.KART_NETWORK !== 'sepolia') { console.error('Sepolia only (KART_NETWORK=sepolia).'); process.exit(1); }
 const { RpcProvider, Account, CallData, cairo, byteArray, shortString } = require('./sn/node_modules/starknet');
-const provider = new RpcProvider({ nodeUrl: E.KART_RPC || 'https://starknet-sepolia-rpc.publicnode.com' });
+const provider = new RpcProvider({ nodeUrl: (E.KART_RPC || '').split(',')[0].trim() || 'https://starknet-sepolia-rpc.publicnode.com' });
 const acct = w => new Account({ provider, address: E[`KART_${w}_ADDRESS`], signer: E[`KART_${w}_KEY`] });
 const OP = acct('RELAYER'), OWNER = acct('PLAYER2'), T = E.KART_TOURNAMENTS;
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';

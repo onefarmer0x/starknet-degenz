@@ -16,7 +16,7 @@ const { RpcProvider, Account } = require('./sn/node_modules/starknet');
 const E = process.env, NET = E.KART_NETWORK, T = E.KART_TOURNAMENTS, cmd = process.argv[2], yes = process.argv.includes('--yes');
 const fail = m => { console.error(m); process.exit(1); };
 if (!['mainnet', 'sepolia'].includes(NET) || !/^0x[0-9a-fA-F]+$/.test(T || '')) fail('Set KART_NETWORK (mainnet|sepolia) and KART_TOURNAMENTS.');
-const RPC = E.KART_RPC || (NET === 'mainnet' ? null : 'https://starknet-sepolia-rpc.publicnode.com');
+const RPC = (E.KART_RPC || '').split(',')[0].trim() || (NET === 'mainnet' ? null : 'https://starknet-sepolia-rpc.publicnode.com');
 if (!RPC) { console.error('Set KART_RPC to your mainnet node (RPC 0.9+). Public mainnet nodes rate-limit after a few calls.'); process.exit(1); }
 const EXPLORER = NET === 'mainnet' ? 'https://voyager.online/' : 'https://sepolia.voyager.online/';
 const provider = new RpcProvider({ nodeUrl: RPC });

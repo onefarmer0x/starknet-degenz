@@ -9,7 +9,9 @@
 //                          it must be its own fresh key; on Sepolia it falls back to KART_RESULT_KEY.
 //   KART_RELAYER_ADDRESS   the account that creates events, sends settle() / cancel() and mints karts (the contract's
 //   KART_RELAYER_KEY       operator, v3; the owner on v2). It only pays gas; the pools never pass through it.
-//   KART_RPC               optional node URL
+//   KART_RPC               node URL(s), RPC 0.9+. Comma-separated list = failover: tried in order, a node that
+//                          rate-limits or fails is skipped for 30 s. Required on mainnet (e.g. 2-3 free plans:
+//                          Alchemy, Chainstack, Infura, then https://starknet-rpc.publicnode.com as the last resort).
 //   KART_TOKEN             entry-fee token. Sepolia default STRK; mainnet: required ($DEGENZ
 //                          0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100)
 //   KART_TOKEN_SYMBOL      shown on the site (default STRK / DEGENZ), KART_TOKEN_DECIMALS (default 18)
@@ -42,8 +44,9 @@ const SIGNER = process.env.KART_SIGNER_KEY || (MAINNET ? null : process.env.KART
 const units = x => { const m = String(x).trim().match(/^(\d+)(?:\.(\d+))?$/); if (!m || (m[2] || '').length > DECIMALS) return null; return BigInt(m[1]) * 10n ** BigInt(DECIMALS) + BigInt(((m[2] || '') + '0'.repeat(DECIMALS)).slice(0, DECIMALS) || '0'); };
 const FEES = (process.env.KART_FEES ? process.env.KART_FEES.split(',') : MAINNET ? [] : ['0.01', '0.1', '1', '5', '10']).map(x => x.trim()).filter(x => units(x) > 0n);
 const MAX_FEE = units(process.env.KART_MAX_FEE || (MAINNET ? '' : '10')), MAX_POOL = units(process.env.KART_MAX_POOL || (MAINNET ? '' : '120'));
-// mainnet needs its own node (KART_RPC, a paid endpoint): public mainnet nodes rate-limit or drop calls, and a missed settle costs players
-const RPC = process.env.KART_RPC || (NET === 'mainnet' ? null : 'https://starknet-sepolia-rpc.publicnode.com');
+// mainnet needs its own node list (KART_RPC): a lone public node rate-limits or drops calls, and a missed settle costs players
+const RPCS = (process.env.KART_RPC ? process.env.KART_RPC.split(',') : NET === 'mainnet' ? [] : ['https://starknet-sepolia-rpc.publicnode.com']).map(s => s.trim()).filter(s => /^https:\/\//.test(s) || /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(s)); // plain http only for local tests
+const RPC = RPCS[0] || null;
 const EXPLORER = NET === 'mainnet' ? 'https://voyager.online/' : 'https://sepolia.voyager.online/';
 // enabled: the server can read, settle and cancel paid events. paidOpen: new paid events and pay buttons too.
 const enabled = !!(CHAINS[NET] && RPC && T && TOKEN && SIGNER && process.env.KART_RESULT_KEY && process.env.KART_RELAYER_ADDRESS && process.env.KART_RELAYER_KEY
@@ -53,11 +56,33 @@ const paidOpen = enabled && String(process.env.KART_PAID || '').toLowerCase() !=
 const FROM_BLOCK = +(process.env.KART_FROM_BLOCK || 0);
 const KART_TYPES = ['degenz', 'slay', 'brother', 'launchy', 'schizodio', 'alf'];
 
-let provider, relayer;
-const p = async () => (provider ||= new (await sn()).RpcProvider({ nodeUrl: RPC }));
-const r = async () => (relayer ||= new (await sn()).Account({ provider: await p(), address: process.env.KART_RELAYER_ADDRESS, signer: process.env.KART_RELAYER_KEY }));
+// ---- node failover: every read goes to the first healthy node in KART_RPC; on a rate limit, timeout or 5xx that node
+// sits out 30 s and the next one answers. Contract errors (a revert) are real answers and are never retried elsewhere.
+const provs = new Map(), accts = new Map(), cool = new Map();
+const provAt = async u => provs.get(u) || provs.set(u, new (await sn()).RpcProvider({ nodeUrl: u })).get(u);
+// Reads repeat safely, so anything goes to the next node except the contract's own answer (a revert, a missing
+// entrypoint or contract): that would be the same everywhere. Only the error is matched, never the request params.
+const contractAnswer = err => {
+  const base = err?.baseError, code = Number(base?.code ?? err?.code);
+  const m = [typeof base === 'string' ? base : JSON.stringify(base ?? ''), String(err?.message || err).split('\n').slice(-3).join(' ')].join(' ');
+  return [20, 21, 28, 40, 41].includes(code) || /contract error|contract not found|entrypoint not found|ENTRYPOINT_NOT_FOUND|revert|execution error/i.test(m);
+};
+const transient = err => !contractAnswer(err);
+const errText = err => String(typeof err?.baseError === 'string' ? err.baseError : err?.baseError?.message || String(err?.message || err).split('\n').pop() || 'error').slice(0, 80);
+async function withRpc(fn) {
+  const healthy = RPCS.filter(u => !(cool.get(u) > Date.now())), order = healthy.length ? healthy : RPCS;
+  let last; for (const u of order) {
+    try { return await fn(await provAt(u), u); }
+    catch (err) { last = err; if (!transient(err)) throw err; cool.set(u, Date.now() + 30000); console.log(JSON.stringify({ ev: 'kart-rpc-failover', node: u.replace(/\/[^/]*[0-9a-f]{16,}.*$/i, '/…'), err: errText(err) })); }
+  }
+  throw last || new Error('No RPC node configured (KART_RPC).');
+}
+const nodeStatus = () => RPCS.map(u => ({ node: u.replace(/\/[^/]*[0-9a-f]{16,}.*$/i, '/…'), coolingFor: Math.max(0, (cool.get(u) || 0) - Date.now()) }));
+// the relayer sends through one healthy node (checked first) and is never resent elsewhere: a second send could
+// create a duplicate event. Waiting for the receipt may move between nodes.
+const relayerOn = async u => accts.get(u) || accts.set(u, new (await sn()).Account({ provider: await provAt(u), address: process.env.KART_RELAYER_ADDRESS, signer: process.env.KART_RELAYER_KEY })).get(u);
 const hex = x => '0x' + BigInt(x).toString(16);
-const view = async (contract, entrypoint, calldata = []) => (await (await p()).callContract({ contractAddress: contract, entrypoint, calldata })).map(x => BigInt(x));
+const view = (contract, entrypoint, calldata = []) => withRpc(async prov => (await prov.callContract({ contractAddress: contract, entrypoint, calldata })).map(x => BigInt(x)));
 
 // One relayer account sends everything, from many server instances: events.js installs a global lock (Redis) so two
 // sends never race for the same nonce. A tx that doesn't confirm within TX_WAIT throws with err.txHash set: it may
@@ -66,17 +91,36 @@ let relayerLock = null; const setRelayerLock = fn => { relayerLock = fn; };
 const TX_WAIT = 40000;
 async function send(calls) {
   const run = async () => {
-    const tx = await (await r()).execute(calls), h = tx.transaction_hash;
+    const node = await withRpc(async (prov, u) => { await prov.getBlockNumber(); return u; }); // a node that answers right now
+    const tx = await (await relayerOn(node)).execute(calls), h = tx.transaction_hash;
     let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('tx sent, not confirmed yet: ' + h), { txHash: h })), TX_WAIT); });
-    const rec = await Promise.race([(await p()).waitForTransaction(h, { retryInterval: 2000 }), late]).finally(() => clearTimeout(timer));
+    const rec = await Promise.race([withRpc(prov => prov.waitForTransaction(h, { retryInterval: 2000 })), late]).finally(() => clearTimeout(timer));
     if (rec.execution_status && rec.execution_status !== 'SUCCEEDED') throw Object.assign(new Error('reverted: ' + (rec.revert_reason || '').slice(0, 200)), { txHash: h, reverted: true });
     return { tx: h, rec };
   };
   return relayerLock ? relayerLock(run) : run();
 }
-// short-lived read cache (per server instance): a page polled by 12 players must not cost 12× the RPC calls
-const memo = new Map();
-const cached = async (key, ms, fn) => { const c = memo.get(key); if (c && Date.now() - c.t < ms) return c.v; const v = await fn(); memo.set(key, { t: Date.now(), v }); if (memo.size > 500) memo.delete(memo.keys().next().value); return v; };
+// ---- shared read cache: public chain data only (an event's player count, pool and status; its entrant wallets; a
+// wallet's tournament list), kept a few seconds in Redis (events.js installs it) so every server instance and every
+// viewer shares one read: a page polled by 12 players and 50 spectators costs the same RPC calls as one viewer.
+// Settle, cancel and refund decisions always read fresh, never from here.
+let shared = null; const setSharedCache = c => { shared = c; };
+const memo = new Map(), inflight = new Map();
+async function cached(key, ms, fn) {
+  const local = shared ? Math.min(ms, 1000) : ms, c = memo.get(key);
+  if (c && Date.now() - c.t < local) return c.v;
+  if (inflight.has(key)) return inflight.get(key);
+  const k = 'kc:' + NET + ':' + T + ':' + key;
+  const job = (async () => {
+    if (shared) { try { const hit = await shared.get(k); if (hit) return JSON.parse(hit); } catch {} }
+    const v = await fn();
+    if (shared) shared.set(k, JSON.stringify(v), ms).catch(() => {});
+    return v;
+  })();
+  inflight.set(key, job);
+  try { const v = await job; memo.set(key, { t: Date.now(), v }); if (memo.size > 500) memo.delete(memo.keys().next().value); return v; }
+  finally { inflight.delete(key); }
+}
 /** a string cut to at most n UTF-8 bytes without splitting a character (the contract's title limit is in bytes) */
 const trimBytes = (s, n) => { let out = ''; for (const ch of String(s)) { if (Buffer.byteLength(out + ch) > n) break; out += ch; } return out; };
 
@@ -107,9 +151,10 @@ async function createEvent(feeWei, maxPlayers, startMs, race) {
 
 /** { players, pool (wei string), status } of an onchain event */
 async function eventInfo(id, { fresh = false } = {}) {
-  const v = fresh ? await view(T, 'event', [id]) : await cached('ev:' + id, 5000, () => view(T, 'event', [id]));
-  // EventInfo: token, fee.low, fee.high, max_players, start_time, players, pool.low, pool.high, status (enum index)
-  return { players: Number(v[5]), pool: String(v[6] + (v[7] << 128n)), status: ['none', 'open', 'settled', 'cancelled'][Number(v[8])] || 'none' };
+  const read = async () => { const v = await view(T, 'event', [id]);
+    // EventInfo: token, fee.low, fee.high, max_players, start_time, players, pool.low, pool.high, status (enum index)
+    return { players: Number(v[5]), pool: String(v[6] + (v[7] << 128n)), status: ['none', 'open', 'settled', 'cancelled'][Number(v[8])] || 'none' }; };
+  return fresh ? read() : cached('ev:' + id, 5000, read); // plain JSON: it goes to the shared cache
 }
 
 const hasJoined = async (id, wallet) => (await view(T, 'has_joined', [id, wallet]))[0] === 1n;
@@ -126,7 +171,10 @@ async function settle(id, ranking, times, logs) {
 /** Every onchain event this wallet joined, newest first, read from the contract (nothing here expires):
  *  { id, status, fee, pool, players, start, refunded, refundable, won, place } */
 // Errors are thrown, never read as "not joined": a missing refund button is worse than a retry.
-async function myEvents(wallet, limit = 150) {
+async function myEvents(wallet, limit = 150, { fresh = false } = {}) {
+  return fresh ? myEventsRead(wallet, limit) : cached('mine:' + BigInt(wallet).toString(16), 10000, () => myEventsRead(wallet, limit));
+}
+async function myEventsRead(wallet, limit) {
   const { hash } = await sn();
   // the contract's Joined events keyed by this player (keys: selector, event id, player): one paged query, not one
   // has_joined call per event ever made
@@ -134,13 +182,13 @@ async function myEvents(wallet, limit = 150) {
   // winnings: the contract's Paid events (keys: selector, event id, player)
   const won = {};
   try {
-    const prov = await p(), sel = hash.getSelectorFromName('Paid');
-    let token;
+    const sel = hash.getSelectorFromName('Paid');
+    await withRpc(async prov => { let token;
     do {
       const r = await prov.getEvents({ address: T, keys: [[sel], [], [hex(wallet)]], from_block: { block_number: FROM_BLOCK }, to_block: 'latest', chunk_size: 500, continuation_token: token });
       for (const e of r.events || []) { const id = Number(BigInt(e.keys[1])); won[id] = { amount: String(BigInt(e.data[1]) + (BigInt(e.data[2]) << 128n)), place: Number(BigInt(e.data[0])), tx: e.transaction_hash }; }
       token = r.continuation_token;
-    } while (token);
+    } while (token); });
   } catch {}
   const now = Math.floor(Date.now() / 1000);
   return Promise.all(mine.map(async id => {
@@ -157,13 +205,15 @@ async function myEvents(wallet, limit = 150) {
 
 /** all contract events of one kind (by name), every page */
 async function logsOf(name, keys = []) {
-  const { hash } = await sn(); const prov = await p(), out = [];
-  let token;
-  do {
-    const r = await prov.getEvents({ address: T, keys: [[hash.getSelectorFromName(name)], ...keys], from_block: { block_number: FROM_BLOCK }, to_block: 'latest', chunk_size: 500, continuation_token: token });
-    out.push(...(r.events || [])); token = r.continuation_token;
-  } while (token);
-  return out;
+  const { hash } = await sn();
+  return withRpc(async prov => { // one node for the whole paged read: continuation tokens don't travel between nodes
+    const out = []; let token;
+    do {
+      const r = await prov.getEvents({ address: T, keys: [[hash.getSelectorFromName(name)], ...keys], from_block: { block_number: FROM_BLOCK }, to_block: 'latest', chunk_size: 500, continuation_token: token });
+      out.push(...(r.events || [])); token = r.continuation_token;
+    } while (token);
+    return out;
+  });
 }
 
 /** wallets registered (paid) for an event, in join order, from its Joined events */
@@ -223,4 +273,4 @@ const joinCalls = async (id, feeWei) => { const { CallData, cairo, num } = await
   { contract_address: T, entry_point: 'join', calldata: [num.toHex(id)] },
 ]; };
 
-module.exports = { setRelayerLock, enabled, paidOpen, V, SYMBOL, DECIMALS, FEES, MAX_FEE, MAX_POOL, units, refundAll, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };
+module.exports = { setRelayerLock, setSharedCache, nodeStatus, enabled, paidOpen, V, SYMBOL, DECIMALS, FEES, MAX_FEE, MAX_POOL, units, refundAll, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };
