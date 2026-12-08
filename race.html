@@ -544,7 +544,7 @@ html .maps-head b { font-size: 22px; }
     <button class="btn yellow play" id="btnPlay" type="button">RACE</button>
     <button class="btn openrooms" id="btnOpenRooms" type="button">👥 Play with friends <small id="openCount"></small></button>
     <div class="row2"><button class="btn openrooms" id="btnEvents" type="button">🏆 Tournaments <small id="evCount"></small></button><button class="btn openrooms" id="btnMW" type="button">⚔️ Meme Wars</button></div>
-    <div class="minirow"><button class="btn small" id="btnRecords" type="button" aria-expanded="false">📊 Records</button><button class="btn small" id="btnArsenal" type="button">🔫 Arsenal</button><button class="btn small" id="btnMWBoard" type="button" title="This week's Meme Wars standings">⚔️ Standings</button></div>
+    <div class="minirow"><button class="btn small" id="btnRecords" type="button" aria-expanded="false">📊 Records</button><button class="btn small" id="btnArsenal" type="button">🔫 Arsenal</button><button class="btn small" id="btnMWBoard" type="button" title="This week's Meme Wars standings">⚔️ Meme Wars Standings</button></div>
     <div class="recs" id="recs" hidden>
       <div class="world" id="xpBoard"><h4 style="display:flex;align-items:center;gap:8px">⭐ XP leaders <select class="xpsel" id="xpMap" aria-label="XP leaderboard map"></select></h4><div class="empty">Loading…</div></div>
       <div class="best" id="bestLine">No races yet. Go smash something.</div>
@@ -4511,7 +4511,7 @@ $('btnMWRefresh').addEventListener('click', e => { const b = e.currentTarget; b.
 setInterval(() => { if (screenNow === 'scrMW' && !document.hidden) mwOpen(); }, 30000); // standings stay live while the screen is open
 // title-screen Standings button: this week's leading coin, refreshed whenever the title screen shows
 async function mwLeader() {
-  try { const j = await (await fetch('/api/memewars', { cache: 'no-store' })).json(); const top = j.coins?.[0]; $('btnMWBoard').textContent = top ? `⚔️ ${top.sym} leads · ${top.points}` : '⚔️ Standings'; } catch {}
+  try { const j = await (await fetch('/api/memewars', { cache: 'no-store' })).json(); const top = j.coins?.[0]; $('btnMWBoard').title = top ? `This week: ${top.sym} leads with ${top.points} pts` : "This week's Meme Wars standings"; } catch {}
 }
 window.addEventListener('degenz:auth', () => { if (screenNow === 'scrMW') mwOpen(); });
 async function scanCoins() {
