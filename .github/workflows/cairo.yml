@@ -1,0 +1,32 @@
+# Builds and tests the Cairo contracts with the pinned Scarb (2.11.4). Windows Smart App Control blocks the unsigned
+# scarb.exe on the dev machine, so this is where contracts/degenz_kart gets compiled and tested.
+name: cairo
+on:
+  push:
+    paths: ['contracts/**', '.github/workflows/cairo.yml']
+  pull_request:
+    paths: ['contracts/**', '.github/workflows/cairo.yml']
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pkg: [degenz_kart, degenz_badges]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: software-mansion/setup-scarb@v1
+        with:
+          scarb-version: '2.11.4'
+      - name: scarb test
+        working-directory: contracts/${{ matrix.pkg }}
+        run: scarb test
+      - name: scarb build
+        working-directory: contracts/${{ matrix.pkg }}
+        run: scarb build
+      - name: keep the compiled classes
+        if: matrix.pkg == 'degenz_kart'
+        uses: actions/upload-artifact@v4
+        with:
+          name: degenz_kart-classes
+          path: contracts/degenz_kart/target/dev/*.json

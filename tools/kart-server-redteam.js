@@ -7,13 +7,16 @@ process.env.KART_RESULT_KEY = 'redteam-test-key'; process.env.CRON_SECRET = 'cro
 const path = require('path'), KS = require('../kart-sim.js'), MAPS = require('../kart-maps.json');
 
 // fake chain: paid set per event, settle / cancel recorded
-const paid = new Map(), settled = [], cancelled = [];
+const paid = new Map(), settled = [], cancelled = [], refunded = [], statusOv = new Map();
 let nextChain = 1;
 const chainFile = require.resolve('../api/_chain.js');
 require.cache[chainFile] = { id: chainFile, filename: chainFile, loaded: true, exports: {
-  enabled: true, NET: 'sepolia', T: '0xt', K: '0xk', TOKEN: '0xstrk', EXPLORER: 'https://x', hex: x => x,
+  enabled: true, paidOpen: true, V: 3, NET: 'sepolia', T: '0x7', K: '0xk', TOKEN: '0x5', SYMBOL: 'STRK', DECIMALS: 18, EXPLORER: 'https://x', hex: x => x,
+  FEES: ['0.01', '0.1', '1', '5', '10'], MAX_FEE: 10n * 10n ** 18n, MAX_POOL: 120n * 10n ** 18n,
+  units: x => { const m = String(x).match(/^(\d+)(?:\.(\d+))?$/); return m ? BigInt(m[1]) * 10n ** 18n + BigInt(((m[2] || '') + '0'.repeat(18)).slice(0, 18)) : null; },
+  refundAll: async id => { refunded.push(id); return ['0xrefund'] },
   createEvent: async () => ({ id: nextChain++, tx: '0xtx' }),
-  eventInfo: async id => ({ players: (paid.get(id) || new Set()).size, status: 'open' }),
+  eventInfo: async id => ({ players: (paid.get(id) || new Set()).size, status: statusOv.get(id) || 'open' }),
   hasJoined: async (id, w) => (paid.get(id) || new Set()).has(BigInt(w)),
   entrants: async id => [...(paid.get(id) || [])].map(x => '0x' + x.toString(16)),
   joinCalls: async () => [], myEvents: async () => [], results: async () => [], refundCall: () => null,
@@ -204,6 +207,77 @@ function drive(mapId, laps, seed, token, slot = 0) {
     const s9 = settled.find(x => x.id === 9);
     check('a no-show only delays settlement until the deadline', !early && s9?.ranking.length === 1, JSON.stringify(s9));
     Date.now = realNow;
+  }
+
+  // ---- mainnet prep: caps, kill switch, idempotent settlement, other-network events, refund push
+  const CHF = require.cache[chainFile].exports;
+  {
+    const odd = await post('host', { create: { at: soon, title: 'Odd fee', map: 'night', laps: 1, fee: '7', players: 4 } });
+    check('a fee that is not offered is refused', odd.code === 400, odd.j?.error);
+    CHF.MAX_POOL = 100n * 10n ** 18n;
+    const big = await post('host', { create: { at: soon, title: 'Whale pool', map: 'night', laps: 1, fee: '10', players: 12 } });
+    check('a pool above KART_MAX_POOL is refused (10 × 12 > 100)', big.code === 400 && /pool/.test(big.j?.error || ''), big.j?.error);
+    CHF.MAX_POOL = 120n * 10n ** 18n; CHF.MAX_FEE = 4n * 10n ** 18n;
+    const fat = await post('host', { create: { at: soon, title: 'Fat fee', map: 'night', laps: 1, fee: '5', players: 2 } });
+    check('a fee above KART_MAX_FEE is refused', fat.code === 400, fat.j?.error); CHF.MAX_FEE = 10n * 10n ** 18n;
+  }
+  {
+    const rk = await post('host', { create: { at: soon, title: 'Before kill', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const kid = rk.j.id, kc = rk.j.chain.id; paid.set(kc, new Set([BigInt(W.bob), BigInt(W.eve)]));
+    const b = await post('bob', { attempt: kid }), e = await post('eve', { attempt: kid });
+    CHF.paidOpen = false; // KART_PAID=off
+    const off = await post('host', { create: { at: soon, title: 'After kill', map: 'night', laps: 1, fee: '1', players: 4 } });
+    check('kill switch: no new paid events', off.code === 400 && /switched off/.test(off.j?.error || ''), off.j?.error);
+    const lst = await call('GET', '/api/events');
+    const vw = await call('GET', '/api/events?id=' + kid, { who: 'eve' });
+    check('kill switch: no fee picker and no pay button, history and refunds still reachable', lst.j?.paid?.open === false && lst.j.paid.fees.length === 0 && !vw.j?.chain?.joinCalls, JSON.stringify(lst.j?.paid));
+    const rb = await post('bob', { report: kid, slot: 1, run: drive('night', 1, b.j.seed, b.j.token, 1) });
+    const re = await post('eve', { report: kid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });;
+    const realNow = Date.now; Date.now = () => rk.j.at + 1000; await call('GET', '/api/events?id=' + kid); Date.now = realNow;
+    check('kill switch: a running event still settles', settled.some(x => x.id === kc));
+    CHF.paidOpen = true;
+  }
+  {
+    const r = await post('host', { create: { at: soon, title: 'Landed late', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const lid = r.j.id, lc = r.j.chain.id; paid.set(lc, new Set([BigInt(W.bob), BigInt(W.eve)]));
+    const b = await post('bob', { attempt: lid }), e = await post('eve', { attempt: lid });
+    await post('bob', { report: lid, slot: 1, run: drive('night', 1, b.j.seed, b.j.token, 1) });
+    await post('eve', { report: lid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });
+    statusOv.set(lc, 'settled'); // an earlier settle tx landed after the server stopped waiting for it
+    const before = settled.length, realNow = Date.now; Date.now = () => r.j.at + 1000;
+    const v = await call('GET', '/api/events?id=' + lid); Date.now = realNow;
+    check('a settle that already landed is recorded, never sent twice', settled.length === before && v.j?.status === 'finished', settled.length - before + ' new settles, status ' + v.j?.status);
+  }
+  {
+    const r = await post('host', { create: { at: soon, title: 'Old network', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const oid = r.j.id, oc = r.j.chain.id, ev = JSON.parse(mem.get('ev:' + oid));
+    ev.chain.network = 'sepolia'; ev.chain.contract = '0x99'; mem.set('ev:' + oid, JSON.stringify(ev)); // made on the old contract
+    paid.set(oc, new Set()); // 0 players on "this" contract's event with the same id: chainMin would cancel it
+    const c0 = cancelled.length, realNow = Date.now; Date.now = () => r.j.at + 1000;
+    const v = await call('GET', '/api/events?id=' + oid);
+    await call('GET', '/api/events?cron=1', { headers: { authorization: 'Bearer cron-test-secret' } }); Date.now = realNow;
+    check('an event from another network/contract is never cancelled or settled on this one', !cancelled.includes(oc) && !settled.some(x => x.id === oc) && v.j?.chain?.otherNetwork === true, JSON.stringify(cancelled));
+  }
+  {
+    const r = await post('host', { create: { at: soon, title: 'Nobody finished', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const nc = r.j.chain.id; paid.set(nc, new Set([BigInt(W.bob), BigInt(W.eve)]));
+    const realNow = Date.now; Date.now = () => r.j.at + 18 * 60000; await call('GET', '/api/events?id=' + r.j.id); Date.now = realNow;
+    check('nobody who paid finished: cancelled and refunds pushed', cancelled.includes(nc) && refunded.includes(nc));
+    const r2 = await post('host', { create: { at: soon, title: 'Too few', map: 'night', laps: 1, fee: '1', players: 4, min: 3 } });
+    const tc = r2.j.chain.id; paid.set(tc, new Set([BigInt(W.bob)]));
+    Date.now = () => r2.j.at + 1000; await call('GET', '/api/events?id=' + r2.j.id); Date.now = realNow;
+    check('too few registered at the start: cancelled and refunds pushed', cancelled.includes(tc) && refunded.includes(tc));
+  }
+
+  {
+    process.env.KART_PAID_CREATORS = W.bob; // only bob may create paid events
+    const no = await post('host', { create: { at: soon, title: 'Not allowed', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const yes = await post('bob', { create: { at: soon, title: 'Allowed', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const free = await post('host', { create: { at: soon, title: 'Free one', map: 'night', laps: 1, players: 4 } });
+    check('KART_PAID_CREATORS: only listed wallets create paid events, free ones stay open', no.code === 403 && yes.code === 200 && free.code === 200, no.code + '/' + yes.code + '/' + free.code);
+    delete process.env.KART_PAID_CREATORS; CHF.NET = 'mainnet';
+    const main = await post('host', { create: { at: soon, title: 'Mainnet open', map: 'night', laps: 1, fee: '1', players: 4 } });
+    check('mainnet without KART_PAID_CREATORS: no paid events at all', main.code === 400, main.j?.error); CHF.NET = 'sepolia';
   }
 
   // ---- cron and secrets

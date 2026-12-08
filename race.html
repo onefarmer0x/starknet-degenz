@@ -3571,6 +3571,7 @@ function createRoom(pub = false) {
 // A tournament is booked for a time and a number of players. When doors open, the first player in hosts a room and
 // reports its code; everyone else joins it. If the host leaves before the start, the next player re-hosts.
 let evCur = null, evTick = 0, evTries = 0, evPaidCfg = null, evPaying = false, evAfterSignIn = null;
+const evSym = c => escapeHtml(c?.symbol || evPaidCfg?.symbol || 'STRK'); // the entry-fee token's symbol, from the server
 // who's signed in, with a sign-in button that opens the wallet dialog right here (no page change)
 function evMe() {
   const a = window.DegenzAccount?.address;
@@ -3579,7 +3580,10 @@ function evMe() {
 document.addEventListener('click', e => { if (e.target.closest('[data-evsignin]')) window.DegenzAccount?.signIn(); });
 window.addEventListener('degenz:auth', () => { evMe(); if (window.DegenzAccount?.address && evAfterSignIn) { const f = evAfterSignIn; evAfterSignIn = null; f(); } });
 // ---- paid (onchain) tournaments: api/_chain.js + contracts/degenz_kart ----
-const evWei = w => { const n = BigInt(w || 0), i = n / 10n ** 18n, d = String(n % 10n ** 18n).padStart(18, '0').replace(/0+$/, ''); return d ? `${i}.${d.slice(0, 4)}` : String(i); };
+// token amounts: 18-decimal base units -> "50,000" / "0.01" (big amounts keep at most 2 decimals)
+const evWei = w => { const n = BigInt(w || 0), i = n / 10n ** 18n, d = String(n % 10n ** 18n).padStart(18, '0').slice(0, i >= 1000n ? 2 : 4).replace(/0+$/, ''); return i.toLocaleString('en-US') + (d ? '.' + d : ''); };
+// short label for a whole-token amount string, for buttons and list rows: "50000" -> "50K", "1500000" -> "1.5M", "0.01" stays
+const evCompact = v => { const x = Number(v); if (!isFinite(x) || x < 1000) return String(v ?? ''); const [d, u] = x >= 1e9 ? [1e9, 'B'] : x >= 1e6 ? [1e6, 'M'] : [1e3, 'K']; return +(x / d).toFixed(2) + u; };
 const evTx = (c, tx, label) => tx ? `<a href="${c.explorer}tx/${tx}" target="_blank" rel="noopener" style="color:var(--yellow)">${label}</a>` : '';
 const evShort = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
 function evChainRender() {
@@ -3588,7 +3592,7 @@ function evChainRender() {
   if (!c) return;
   const net = c.network === 'mainnet' ? '' : ` (${c.network} testnet)`, fee = evWei(c.fee), pool = evWei(c.pool);
   const me = window.DegenzAccount?.address;
-  const lines = [`💰 <b>Entry ${fee} STRK</b> · pool <b>${pool} STRK</b> · ${c.players ?? '?'} paid${net}`, '🥇 50% · 🥈 30% · 🥉 20%, paid onchain by the contract · winner gets a kart NFT'];
+  const lines = [`💰 <b>Entry ${fee} ${evSym(c)}</b> · pool <b>${pool} ${evSym(c)}</b> · ${c.players ?? '?'} paid${net}`, '🥇 50% · 🥈 30% · 🥉 20%, paid onchain by the contract · winner gets a kart NFT'];
   const minP = e.minPlayers || 2, regOpen = Date.now() >= (e.regAt || 0), regClosed = Date.now() >= e.at;
   if (e.cancelReason === 'min') lines.push(`🚫 Only ${e.registeredAtClose ?? c.players} of the ${minP} players needed registered: cancelled onchain. Claim your entry back in <b>Tournaments → 👤 Mine</b>.`);
   else if (!c.settleTx && !c.cancelTx) lines.push(regClosed ? `📝 Registration closed · ${c.players ?? 0} registered` : regOpen ? `📝 <b>Registration open</b> until the start · ${c.players ?? 0}/${e.players} registered · min ${minP} or it's cancelled and refunded` : `📝 Registration opens ${new Date(e.regAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })} (24h before) · min ${minP} players`);
@@ -3597,7 +3601,7 @@ function evChainRender() {
     const p = BigInt(c.pool || 0); // pool is 0 after payout: show what each place got from fee × paid players
     const total = BigInt(c.fee) * BigInt(c.players || 0), n = c.ranking?.length || 0, share = [50n, 30n, 20n].slice(0, Math.min(n, 3));
     const others = share.slice(1).reduce((a, x) => a + total * x / 100n, 0n);
-    lines.push('✅ Paid out: ' + (c.ranking || []).slice(0, 3).map((w, i) => `${['🥇', '🥈', '🥉'][i]} ${evShort(w)} ${evWei(i ? total * share[i] / 100n : total - others)} STRK`).join(' · ') + ' · ' + evTx(c, c.settleTx, 'payout tx ↗'));
+    lines.push('✅ Paid out: ' + (c.ranking || []).slice(0, 3).map((w, i) => `${['🥇', '🥈', '🥉'][i]} ${evShort(w)} ${evWei(i ? total * share[i] / 100n : total - others)} ${evSym(c)}`).join(' · ') + ' · ' + evTx(c, c.settleTx, 'payout tx ↗'));
     if (c.kart) lines.push(`🏎️ Kart NFT <b>${escapeHtml(c.kart.type)}</b> minted to the winner · ${evTx(c, c.kart.tx, 'mint tx ↗')}`);
   } else if (c.cancelTx) lines.push(`↩️ Cancelled onchain: claim your entry back in <b>Tournaments → 🏆 Mine</b> · ${evTx(c, c.cancelTx, 'tx ↗')}`);
   else if (e.status === 'finished') lines.push(c.error ? '⏳ Paying out onchain… (retrying)' : '⏳ Paying out onchain…');
@@ -3605,9 +3609,9 @@ function evChainRender() {
   else if (c.paid) lines.push(`✔️ You're registered (${evShort(me)})`);
   lines.push(`Contract ${evTx(c, c.createTx, evShort(c.contract) + ' ↗')} · event #${c.id}`);
   box.innerHTML = lines.map(l => `<div>${l}</div>`).join('');
-  const canPay = (e.status === 'scheduled' || e.status === 'open') && Date.now() < e.at && Date.now() >= (e.regAt || 0) && !c.paid && (c.players ?? 0) < e.players;
+  const canPay = (e.status === 'scheduled' || e.status === 'open') && Date.now() < e.at && Date.now() >= (e.regAt || 0) && !c.paid && (c.players ?? 0) < e.players && !!c.joinCalls; // no pay calls from the server (kill switch): no button
   $('evPay').hidden = !canPay; $('evPay').disabled = evPaying;
-  $('evPay').textContent = evPaying ? 'Waiting for the wallet…' : !me ? '🔑 Sign in to pay' : `📝 Register · ${fee} STRK`;
+  $('evPay').textContent = evPaying ? 'Waiting for the wallet…' : !me ? '🔑 Sign in to pay' : `📝 Register · ${fee} ${evSym(evCur?.chain)}`;
   // paid events: only players who paid can go in
   if (!c.paid && (e.status === 'open' || e.status === 'scheduled')) $('evJoin').hidden = true; // the Pay button stands in for Join until you've paid
 }
@@ -3620,8 +3624,8 @@ async function evResults() {
   if (!j.events.length) { box.innerHTML = '<p class="status">No paid tournament has finished yet. Be the first champion 🏆</p>'; return; }
   const me = window.DegenzAccount?.address, isMe = w => me && BigInt(w) === BigInt(me);
   box.innerHTML = j.events.map(x => { const M = MAPS_BY[x.map] || MAPS_BY.bonfire;
-    const pod = x.podium.slice(0, 3).map((p, i) => `<div style="display:flex;gap:6px;justify-content:space-between;font-size:13px"><span>${['🥇', '🥈', '🥉'][i]} <a href="/profile?address=${p.wallet}" style="color:${isMe(p.wallet) ? 'var(--yellow)' : 'inherit'}">${isMe(p.wallet) ? 'You' : evShort(p.wallet)}</a>${x.mode === 'race' && p.time ? ' · ' + evMs(p.time) : ''}</span><b>+${evWei(p.amount)} STRK</b></div>`).join('');
-    return `<div class="oroom" style="cursor:default;display:block"><div style="display:flex;gap:8px;align-items:center"><span class="ic">${M.icon}</span><span style="flex:1"><b>${escapeHtml(x.title || 'Tournament #' + x.id)}</b><small>${new Date(x.start).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · ${M.name} · ${x.mode === 'race' ? x.length + (x.length > 1 ? ' laps' : ' lap') : x.length + ' min'} · ${x.players} players · pool ${evWei(x.pool)} STRK</small></span><a href="${j.explorer}tx/${x.settleTx}" target="_blank" rel="noopener" style="color:var(--yellow);font-size:13px">tx ↗</a></div><div style="margin:6px 0 0 34px;display:grid;gap:2px">${pod}</div></div>`; }).join('');
+    const pod = x.podium.slice(0, 3).map((p, i) => `<div style="display:flex;gap:6px;justify-content:space-between;font-size:13px"><span>${['🥇', '🥈', '🥉'][i]} <a href="/profile?address=${p.wallet}" style="color:${isMe(p.wallet) ? 'var(--yellow)' : 'inherit'}">${isMe(p.wallet) ? 'You' : evShort(p.wallet)}</a>${x.mode === 'race' && p.time ? ' · ' + evMs(p.time) : ''}</span><b>+${evWei(p.amount)} ${evSym(j)}</b></div>`).join('');
+    return `<div class="oroom" style="cursor:default;display:block"><div style="display:flex;gap:8px;align-items:center"><span class="ic">${M.icon}</span><span style="flex:1"><b>${escapeHtml(x.title || 'Tournament #' + x.id)}</b><small>${new Date(x.start).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · ${M.name} · ${x.mode === 'race' ? x.length + (x.length > 1 ? ' laps' : ' lap') : x.length + ' min'} · ${x.players} players · pool ${evWei(x.pool)} ${evSym(j)}</small></span><a href="${j.explorer}tx/${x.settleTx}" target="_blank" rel="noopener" style="color:var(--yellow);font-size:13px">tx ↗</a></div><div style="margin:6px 0 0 34px;display:grid;gap:2px">${pod}</div></div>`; }).join('');
 }
 // my tournaments: history + refunds, from the chain (api/events.js ?mine=1)
 async function evMine() {
@@ -3632,11 +3636,11 @@ async function evMine() {
   if (!j.events.length) { box.innerHTML = '<p class="status">No paid tournaments yet. Join one and it shows up here for good.</p>'; return; }
   const tx = (h, l) => h ? `<a href="${j.explorer}tx/${h}" target="_blank" rel="noopener" style="color:var(--yellow)">${l}</a>` : '';
   box.innerHTML = j.events.map(x => {
-    const owe = x.refundable ? `<button class="btn yellow" type="button" data-refund="${x.id}" style="padding:6px 12px;font-size:14px">↩️ Claim ${evWei(x.fee)} STRK</button>` : '';
-    const what = x.won ? `${['🥇', '🥈', '🥉'][x.won.place - 1] || '🏅'} won <b>${evWei(x.won.amount)} STRK</b> · ${tx(x.won.tx, 'paid ↗')}`
+    const owe = x.refundable ? `<button class="btn yellow" type="button" data-refund="${x.id}" style="padding:6px 12px;font-size:14px">↩️ Claim ${evWei(x.fee)} ${evSym(j)}</button>` : '';
+    const what = x.won ? `${['🥇', '🥈', '🥉'][x.won.place - 1] || '🏅'} won <b>${evWei(x.won.amount)} ${evSym(j)}</b> · ${tx(x.won.tx, 'paid ↗')}`
       : x.refunded ? '↩️ entry refunded' : x.status === 'cancelled' ? '↩️ cancelled: your entry is waiting' : x.status === 'expired' ? '⌛ expired: your entry is waiting'
       : x.status === 'settled' ? 'no prize this time' : '⏳ upcoming / in progress';
-    return `<div class="oroom" style="cursor:default"><span class="ic">💰</span><span><b>${x.link ? `<a href="?t=${x.link}" style="color:inherit">${escapeHtml(x.title)}</a>` : escapeHtml(x.title)}</b><small>${new Date(x.start).toLocaleString()} · entry ${evWei(x.fee)} STRK · ${x.players} paid · #${x.id}</small><small>${what}</small></span>${owe}</div>`;
+    return `<div class="oroom" style="cursor:default"><span class="ic">💰</span><span><b>${x.link ? `<a href="?t=${x.link}" style="color:inherit">${escapeHtml(x.title)}</a>` : escapeHtml(x.title)}</b><small>${new Date(x.start).toLocaleString()} · entry ${evWei(x.fee)} ${evSym(j)} · ${x.players} paid · #${x.id}</small><small>${what}</small></span>${owe}</div>`;
   }).join('');
   box.querySelectorAll('[data-refund]').forEach(b => b.addEventListener('click', async () => {
     const x = j.events.find(e => e.id === +b.dataset.refund); if (!x?.refundCall) return;
@@ -3644,7 +3648,7 @@ async function evMine() {
     try { const h = await window.DegenzAccount.invoke(x.refundCall); b.textContent = 'Claiming…'; toast('Refund sent. It lands in a few seconds.'); window.dzTrack?.('Tournament refund', {});
       for (let i = 0; i < 15; i++) { await new Promise(r => setTimeout(r, 4000)); const r = await fetch('/api/events?mine=1', { cache: 'no-store' }).then(r => r.json()).catch(() => null); if (r?.events?.find(e => e.id === x.id)?.refunded) break; }
       evMine();
-    } catch (e) { b.disabled = false; b.textContent = `↩️ Claim ${evWei(x.fee)} STRK`; toast(/reject|cancel|abort|denied|declin/i.test(e?.message || '') ? 'Cancelled in the wallet.' : (e?.message || 'The refund failed.')); }
+    } catch (e) { b.disabled = false; b.textContent = `↩️ Claim ${evWei(x.fee)} ${evSym(j)}`; toast(/reject|cancel|abort|denied|declin/i.test(e?.message || '') ? 'Cancelled in the wallet.' : (e?.message || 'The refund failed.')); }
   }));
 }
 async function evPay() {
@@ -3770,7 +3774,7 @@ async function evList() {
   if (!list) { $('evList').innerHTML = '<p class="status">Tournaments are offline right now.</p>'; return; }
   if (!list.length) { $('evList').innerHTML = '<p class="status">No tournaments booked yet. Create one and share the link!</p>'; return; }
   $('evList').innerHTML = list.map(e => { const M = MAPS_BY[e.map] || MAPS_BY.bonfire, open = e.status === 'open';
-    return `<div class="oroom" data-ev="${e.id}" role="button" tabindex="0"><span class="ic">${M.icon}</span><span><b>${escapeHtml(e.title)}</b><small>${evTime(e.at)} · ${M.name}${e.chain ? ` · 💰 ${escapeHtml(e.chain.feeLabel || '')} STRK` : ''}</small></span><span class="cnt ${open ? 'live' : ''}">${open ? 'OPEN' : e.players}<i>${open ? (e.room ? e.room.players + ' in' : 'doors open') : 'players'}</i></span></div>`; }).join('');
+    return `<div class="oroom" data-ev="${e.id}" role="button" tabindex="0"><span class="ic">${M.icon}</span><span><b>${escapeHtml(e.title)}</b><small>${evTime(e.at)} · ${M.name}${e.chain ? ` · 💰 ${escapeHtml(evCompact(e.chain.feeLabel || ''))} ${evSym(e.chain)}` : ''}</small></span><span class="cnt ${open ? 'live' : ''}">${open ? 'OPEN' : e.players}<i>${open ? (e.room ? e.room.players + ' in' : 'doors open') : 'players'}</i></span></div>`; }).join('');
 }
 function evFormInit() {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -3780,8 +3784,8 @@ function evFormInit() {
   $('evMap').innerHTML = MAPS.map(m => `<option value="${m.id}">${m.icon} ${m.name} (${m.world})</option>`).join('');
   const d = new Date(Date.now() + 86400000); $('evDate').value = d.toISOString().slice(0, 10); $('evTime').value = '20:00';
   evLenOpts();
-  $('evFeeF').hidden = !evPaidCfg;
-  if (evPaidCfg) { $('evFeeLbl').textContent = `Entry fee (STRK${evPaidCfg.network === 'mainnet' ? '' : ', ' + evPaidCfg.network + ' testnet'})`; $('evFee').innerHTML = ['0', ...evPaidCfg.fees].map((v, i) => `<button type="button" data-v="${v}" aria-pressed="${!i}">${v === '0' ? 'Free' : v}</button>`).join(''); }
+  $('evFeeF').hidden = !evPaidCfg?.open; // kill switch: no fee picker (free events only)
+  if (evPaidCfg?.open) { $('evFeeLbl').textContent = `Entry fee (${evPaidCfg.symbol || 'STRK'}${evPaidCfg.network === 'mainnet' ? '' : ', ' + evPaidCfg.network + ' testnet'})`; $('evFee').innerHTML = ['0', ...evPaidCfg.fees].map((v, i) => `<button type="button" data-v="${escapeHtml(v)}" aria-pressed="${!i}" title="${v === '0' ? 'Free' : escapeHtml(Number(v).toLocaleString('en-US') + ' ' + (evPaidCfg.symbol || ''))}">${v === '0' ? 'Free' : escapeHtml(evCompact(v))}</button>`).join(''); }
 }
 function evLenOpts() { const race = MAPS_BY[$('evMap').value]?.world === 'race'; $('evLenLbl').textContent = race ? 'Laps' : 'Length'; $('evLen').innerHTML = (race ? [1, 3, 5] : [2, 3, 5]).map(n => `<option value="${n}"${n === 3 ? ' selected' : ''}>${race ? n + ' lap' + (n > 1 ? 's' : '') : n + ' min'}</option>`).join(''); }
 // wall-clock date + time in a time zone -> UTC milliseconds

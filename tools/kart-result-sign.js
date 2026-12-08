@@ -5,6 +5,10 @@
 //   node tools/kart-result-sign.js --network sepolia --contract 0x... --event 7 --ranking 0xA,0xB,0xC --times 41200,44900,50000 [--logs 0x...]
 //                                                       print hash, r, s for settle(event, ranking, times, logs, r, s)
 //   node tools/kart-result-sign.js --selftest           check against the Cairo test vector, sign + verify
+//   node tools/kart-result-sign.js --mainnet-keys --out C:safekart-mainnet.secret
+//                                                       NEW mainnet secrets, written only to that file (outside the
+//                                                       repo): KART_SIGNER_KEY (Stark key that signs results) and
+//                                                       KART_RESULT_KEY (HMAC secret). Prints only the public key.
 //
 // What is signed (src/result_hash.cairo):
 //   poseidon(TAG, chain id, contract, event id, n, ...ranking, ...times (ms), logs hash)   (poseidon_hash_span)
@@ -65,6 +69,24 @@ if (has('selftest')) {
   const ok = ec.starkCurve.verify(new ec.starkCurve.Signature(BigInt(s.r), BigInt(s.s)), s.hash, ec.starkCurve.getPublicKey(key));
   console.log('sign + verify with a throwaway key:', ok ? 'ok' : 'FAILED');
   process.exit(ok ? 0 : 1);
+}
+
+if (has('mainnet-keys')) {
+  const out = arg('out');
+  if (!out) fail('Give a file outside the repo: --out C:\safe\kart-mainnet.secret');
+  const full = path.resolve(out);
+  if (full.toLowerCase().startsWith(ROOT.toLowerCase() + path.sep)) fail('Refusing to write secrets inside the repo. Pick a path outside ' + ROOT);
+  if (fs.existsSync(full)) fail('That file exists already: pick a new path (never overwrite keys).');
+  const signer = '0x' + Buffer.from(ec.starkCurve.utils.randomPrivateKey(crypto.randomBytes(48))).toString('hex');
+  const hmacKey = '0x' + crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(full, `# Degenz Kart mainnet secrets, made ${new Date().toISOString()}. Paste into Vercel (Production), then delete this file.
+KART_SIGNER_KEY=${signer}
+KART_RESULT_KEY=${hmacKey}
+`, { mode: 0o600 });
+  console.log('Written to ' + full + ' (2 secrets). Nothing secret was printed.');
+  console.log('Public key for the contract (KART_SIGNER_PUBKEY / constructor result_signer):');
+  console.log(publicKey(signer));
+  process.exit(0);
 }
 
 if (has('key')) {

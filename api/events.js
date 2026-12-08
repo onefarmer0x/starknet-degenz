@@ -23,7 +23,8 @@
 // world record) is disqualified automatically. A player whose report never arrives falls back to the host's record.
 // The standings are rebuilt from those numbers.
 //
-// Paid events (only when api/_chain.js is configured, Sepolia for now): create takes { fee } in STRK and the server
+// Paid events (only when api/_chain.js is configured; KART_NETWORK picks Sepolia or mainnet, KART_PAID=off is the kill
+// switch): create takes { fee } in the event token (STRK on Sepolia, $DEGENZ on mainnet) and the server
 // creates the event onchain (contracts/degenz_kart). Players pay the entry fee from their own wallet (approve + join,
 // sent by the page). Each player's report carries their signed-in wallet. Once the results are final, the server
 // signs the ranking (wallets of finishers who paid, in finishing order) and sends settle(): the contract pays
@@ -91,7 +92,7 @@ async function fastestBelievable(e) {
 }
 function statusOf(e, now = Date.now()) {
   if (e.cancelled) return 'cancelled';
-  if (e.results || e.chain?.settleTx) return 'finished';
+  if (e.results || e.chain?.settleTx || e.chain?.recovered === 'settled') return 'finished';
   if (now < e.at - DOORS) return 'scheduled';
   if (now <= e.at + GRACE) return 'open';
   return 'expired';
@@ -132,8 +133,9 @@ async function checkAttempt(tok, e, wallet) {
   return { ok: true, seed: seedOf(id, w, n) };
 }
 const CH = () => require('./_chain.js'); // onchain side, loaded only when used
-const FEES = ['0.01', '0.1', '1', '5', '10']; // STRK entry fees offered
-const toWei = x => { const [i, d = ''] = String(x).split('.'); return (BigInt(i) * 10n ** 18n + BigInt((d + '0'.repeat(18)).slice(0, 18))).toString(); };
+// entry fees offered, caps and the kill switch come from api/_chain.js (env): KART_FEES, KART_MAX_FEE, KART_MAX_POOL, KART_PAID
+// open: new paid events and pay buttons. With the kill switch on it is false, but history and refunds stay reachable.
+const paidCfg = () => CH().enabled ? { open: CH().paidOpen, network: CH().NET, fees: CH().paidOpen ? CH().FEES : [], symbol: CH().SYMBOL, decimals: CH().DECIMALS, tournaments: CH().T, karts: CH().K, explorer: CH().EXPLORER } : null;
 const REPORT_WAIT = 2 * MIN; // after this, players who never reported keep the host's record
 // paid events: runs count from the doors until this deadline. Standings go final earlier only when every paid entrant
 // has a verified run and registration has closed (the start); nobody can close the window by reporting or posting early.
@@ -171,9 +173,12 @@ function settlePaid(e, now) {
   const waiting = !e.chain.done && !e.allIn && now < paidDeadline(e); // allIn: chainSettle saw every entrant's verified run
   return { rows: out, state: waiting ? 'counting' : 'final', prize: rows.filter(r => r.finished && !r.dq).map(r => r.wallet) };
 }
+// an event's onchain id only means something on the contract it was made on. When the site moves network or
+// contract (Sepolia -> mainnet), older events must never be read, settled or cancelled against the new one.
+const onThisChain = e => !!e.chain && CH().enabled && e.chain.network === CH().NET && !!e.chain.contract && BigInt(e.chain.contract) === BigInt(CH().T);
 // registration closes at the start: too few paid players -> cancel onchain so everyone can claim their entry back
 async function chainMin(e) {
-  if (!e.chain || e.chain.done || e.cancelled || !CH().enabled || Date.now() < e.at) return e;
+  if (!e.chain || e.chain.done || e.cancelled || !onThisChain(e) || Date.now() < e.at) return e;
   let info; try { info = await CH().eventInfo(e.chain.id); } catch { return e; }
   if (info.players >= (e.minPlayers || 2) || info.status !== 'open') return e;
   const [lock] = await kv(['SET', 'ev:chainlock:' + e.id, '1', 'NX', 'EX', '300']); if (!lock) return e;
@@ -181,12 +186,14 @@ async function chainMin(e) {
     const fresh = await load(e.id) || e;
     fresh.chain.cancelTx = await CH().cancel(e.chain.id); fresh.chain.done = Date.now();
     fresh.cancelled = Date.now(); fresh.cancelReason = 'min'; fresh.registeredAtClose = info.players;
-    await save(fresh); await kv(['ZREM', 'ev:list', e.id]); return fresh;
+    await save(fresh); await kv(['ZREM', 'ev:list', e.id]); // record the landed cancel before anything slower
+    if (await pushRefunds(fresh)) await save(fresh);
+    return fresh;
   } catch (err) { e.chain.error = String(err.message || err).slice(0, 200); await kv(['DEL', 'ev:chainlock:' + e.id]); return e; }
 }
 // once the standings are final: sign the ranking and pay out onchain (or cancel so everyone can refund)
 async function chainSettle(e) {
-  if (!e.chain || e.chain.done || !CH().enabled) return e;
+  if (!e.chain || e.chain.done || !onThisChain(e)) return e;
   let chk = settle(e) || (Date.now() > paidDeadline(e) ? { state: 'final', prize: [] } : null);
   if (chk && chk.state !== 'final' && Date.now() >= e.at) { // everyone who paid has a verified run: no need to wait
     try { const ent = await CH().entrants(e.chain.id); if (ent?.length && ent.every(w => e.reports?.[repKey(w)]?.verified)) { e.allIn = true; chk = settle(e); } } catch {}
@@ -194,6 +201,15 @@ async function chainSettle(e) {
   if (!chk || chk.state !== 'final') return e;
   const [lock] = await kv(['SET', 'ev:chainlock:' + e.id, '1', 'NX', 'EX', '300']); if (!lock) return e;
   try {
+    // a settle or cancel whose tx landed after this server gave up waiting: never send a second one, just record it
+    const info = await CH().eventInfo(e.chain.id);
+    if (info.status === 'settled' || info.status === 'cancelled') {
+      const fresh = await load(e.id) || e; fresh.chain.done = Date.now(); fresh.chain.recovered = info.status; delete fresh.chain.error;
+      if (info.status === 'cancelled') fresh.cancelled ||= Date.now();
+      await save(fresh);
+      if (info.status === 'cancelled' && await pushRefunds(fresh)) await save(fresh);
+      return fresh;
+    }
     const seen = new Set(), ranking = [], keys = [];
     for (const w of chk.prize) { if (!seen.has(BigInt(w))) { seen.add(BigInt(w)); ranking.push(w); keys.push(repKey(w)); } }
     const times = keys.map(k => e.reports[k].timeMs);
@@ -202,15 +218,25 @@ async function chainSettle(e) {
     if (ranking.length) {
       const st = await CH().settle(e.chain.id, ranking, times, logs);
       fresh.chain.settleTx = st.tx; fresh.chain.logsHash = st.logsHash; fresh.chain.times = times;
-      fresh.chain.ranking = ranking; await kv(['DEL', 'ev:results']);
+      fresh.chain.ranking = ranking; fresh.chain.done = Date.now(); await save(fresh); await kv(['DEL', 'ev:results']); // the payout is recorded first
       try { fresh.chain.kart = await CH().mintKart(ranking[0], e.id); } catch (err) { fresh.chain.kartError = String(err.message || err).slice(0, 120); }
-    } else {
-      fresh.chain.cancelTx = await CH().cancel(e.chain.id); // nobody who paid finished: everyone can claim a refund
+      await save(fresh); return fresh;
     }
-    fresh.chain.done = Date.now(); await save(fresh); return fresh;
+    fresh.chain.cancelTx = await CH().cancel(e.chain.id); // nobody who paid finished: everyone gets their entry back
+    fresh.chain.done = Date.now(); await save(fresh);
+    if (await pushRefunds(fresh)) await save(fresh);
+    return fresh;
   } catch (err) {
     e.chain.error = String(err.message || err).slice(0, 200); await kv(['DEL', 'ev:chainlock:' + e.id]); return e;
   }
+}
+// v3 contract: after a cancel the server pushes every entry fee back (refund_many), so nobody has to claim.
+// Best effort: if it fails, players can still claim_refund themselves (the page shows the button).
+// Returns true when it changed the record (the caller saves again). Always called after the cancel is saved.
+async function pushRefunds(e) {
+  if (CH().V < 3) return false;
+  try { const txs = await CH().refundAll(e.chain.id); if (txs.length) e.chain.refundTxs = txs; } catch (err) { e.chain.refundError = String(err.message || err).slice(0, 160); }
+  return true;
 }
 // settlement sweep: every paid event past its start gets its minimum-players check and its payout (or cancel),
 // even if nobody opens its page. Run by the cron (daily on Hobby) and, at most once a minute, by the event list.
@@ -219,7 +245,7 @@ async function sweep(reason) {
   for (const id of (ids || []).slice(0, 20)) {
     let e = await load(id); if (!e) { await kv(['ZREM', 'ev:chainpending', id]); continue; }
     e = await chainSettle(await chainMin(e));
-    if (!e.chain || e.chain.done || e.cancelled) await kv(['ZREM', 'ev:chainpending', id]);
+    if (!e.chain || e.chain.done || e.cancelled || !onThisChain(e)) await kv(['ZREM', 'ev:chainpending', id]); // another network's events leave the queue
     out.push({ id, done: !!e.chain?.done, cancelled: !!e.cancelled, error: e.chain?.error || null });
     if (e.chain?.error) console.log(JSON.stringify({ ev: 'kart-settle-error', id, reason, err: e.chain.error }));
   }
@@ -229,12 +255,14 @@ async function sweep(reason) {
 const ticketOf = (id, wallet) => hmac(id + ':' + BigInt(wallet).toString(16), 'kart-ticket').slice(0, 32); // throws if the key is missing
 async function chainView(e, who) {
   if (!e.chain) return null;
-  const c = { network: e.chain.network, contract: e.chain.contract, id: e.chain.id, fee: e.chain.fee, token: e.chain.token, explorer: CH().EXPLORER,
+  const here = onThisChain(e);
+  const c = { network: e.chain.network, contract: e.chain.contract, id: e.chain.id, fee: e.chain.fee, token: e.chain.token, symbol: e.chain.symbol || 'STRK', decimals: e.chain.decimals ?? 18, explorer: CH().EXPLORER, refundTxs: e.chain.refundTxs || null,
     createTx: e.chain.tx, settleTx: e.chain.settleTx || null, times: e.chain.times || null, logsHash: e.chain.logsHash || null, cancelTx: e.chain.cancelTx || null, ranking: e.chain.ranking || null, kart: e.chain.kart || null, kartError: e.chain.kartError || null, error: e.chain.error || null };
+  if (!here) return { ...c, otherNetwork: true }; // made on another network or contract: show what's stored, read nothing
   try { Object.assign(c, await CH().eventInfo(e.chain.id)); } catch {}
   if (who) { try { c.paid = await CH().hasJoined(e.chain.id, who); } catch { c.paid = null; } c.you = who; if (c.paid) { try { c.ticket = { wallet: who, value: ticketOf(e.id, who) }; } catch {} } }
   try { c.registered = await CH().entrants(e.chain.id); } catch { c.registered = null; }
-  if (CH().enabled) c.joinCalls = await CH().joinCalls(e.chain.id, e.chain.fee);
+  if (CH().paidOpen && c.status === 'open') c.joinCalls = await CH().joinCalls(e.chain.id, e.chain.fee); // kill switch: no pay button
   return c;
 }
 async function view(e, showRoom = !e.chain) {
@@ -378,7 +406,7 @@ module.exports = async (req, res) => {
         if (!CH().enabled) return send(res, 200, { events: [], network: null });
         const [hit] = await kv(['GET', 'ev:results']);
         if (hit) return send(res, 200, JSON.parse(hit));
-        const out = { events: await CH().results(), explorer: CH().EXPLORER, network: CH().NET, at: Date.now() };
+        const out = { events: await CH().results(), explorer: CH().EXPLORER, network: CH().NET, symbol: CH().SYMBOL, at: Date.now() };
         await kv(['SET', 'ev:results', JSON.stringify(out), 'EX', '60']);
         return send(res, 200, out);
       }
@@ -393,7 +421,7 @@ module.exports = async (req, res) => {
         const metas = list.length ? (await kv(['MGET', ...list.map(x => 'ev:chainmeta:' + CH().T + ':' + x.id)]))[0] || [] : [];
         const self = !!me && BigInt(me) === BigInt(who);
         const events = list.map((x, i) => { const m = metas[i] ? JSON.parse(metas[i]) : null; return { ...x, title: x.title || m?.title || `Tournament #${x.id}`, link: m?.id || null, refundCall: self && x.refundable ? CH().refundCall(x.id) : null }; });
-        return send(res, 200, { events, self, explorer: CH().EXPLORER, network: CH().NET });
+        return send(res, 200, { events, self, explorer: CH().EXPLORER, network: CH().NET, symbol: CH().SYMBOL });
       }
       if (q.get('id')) {
         const id = String(q.get('id')).toUpperCase(), e = validId(id) ? await load(id) : null;
@@ -408,7 +436,7 @@ module.exports = async (req, res) => {
       const raws = (ids[0] || []).length ? (await kv(['MGET', ...ids[0].slice(0, 60).map(i => 'ev:' + i)]))[0] : [];
       const events = [];
       for (const raw of raws || []) { if (!raw) continue; const e = JSON.parse(raw), st = statusOf(e); if (st === 'scheduled' || st === 'open') events.push(await view(e)); }
-      return send(res, 200, { events: events.slice(0, 30), paid: CH().enabled ? { network: CH().NET, fees: FEES, tournaments: CH().T, karts: CH().K, explorer: CH().EXPLORER } : null });
+      return send(res, 200, { events: events.slice(0, 30), paid: paidCfg() });
     }
     if (req.method !== 'POST') return send(res, 405, { error: 'method' });
     const b = await body(req), now = Date.now();
@@ -429,12 +457,20 @@ module.exports = async (req, res) => {
       const e = { id, title, creator: who, at, tz, players: int(c.players, 2, 12, 4), map, mode: MAPS[map][0], laps: int(c.laps, 1, 9, 3), mins: int(c.mins, 1, 10, 3), created: now };
       e.minPlayers = int(c.min, 2, e.players, 2);
       if (c.fee && c.fee !== '0') {
-        if (!CH().enabled || !process.env.KART_RESULT_KEY) return send(res, 400, { error: 'Paid tournaments are not switched on here.' });
+        if (!CH().paidOpen || !process.env.KART_RESULT_KEY) return send(res, 400, { error: 'Paid tournaments are switched off right now.' });
+        // KART_PAID_CREATORS (comma-separated wallets): only these may create paid events. The relayer pays the gas for every
+        // create / settle / mint, so on mainnet an open create button is a way to drain it. Unset = any signed-in wallet.
+        const creators = String(process.env.KART_PAID_CREATORS || '').split(',').map(x => x.trim()).filter(x => /^0x[0-9a-fA-F]{1,64}$/.test(x));
+        if (creators.length && !creators.some(x => BigInt(x) === BigInt(who))) return send(res, 403, { error: 'Paid tournaments are made by the Degenz team for now. Free ones are open to everyone.' });
+        if (CH().NET === 'mainnet' && !creators.length) return send(res, 400, { error: 'Paid tournaments are switched off right now.' }); // mainnet: the allowlist is required
         if (e.mode !== 'race') return send(res, 400, { error: 'Arena maps are free only: paid entry is for races, where every run is replayed and checked.' });
-        if (!FEES.includes(String(c.fee))) return send(res, 400, { error: 'Pick one of the entry fees offered.' });
+        if (!CH().FEES.includes(String(c.fee))) return send(res, 400, { error: 'Pick one of the entry fees offered.' });
+        const fee = CH().units(c.fee);
+        if (!fee || fee > CH().MAX_FEE) return send(res, 400, { error: 'That entry fee is above the limit.' });
+        if (fee * BigInt(e.players) > CH().MAX_POOL) return send(res, 400, { error: `That pool would be too big: fewer players or a smaller fee (max pool ${(CH().MAX_POOL / 10n ** BigInt(CH().DECIMALS)).toLocaleString('en-US')} ${CH().SYMBOL}).` });
         try {
-          const fee = toWei(c.fee), made = await CH().createEvent(fee, e.players, at, { title: e.title, map: e.map, mode: e.mode, length: e.mode === 'race' ? e.laps : e.mins, creator: who });
-          e.chain = { network: CH().NET, contract: CH().T, token: CH().TOKEN, id: made.id, fee, feeLabel: c.fee, tx: made.tx };
+          const made = await CH().createEvent(fee, e.players, at, { title: e.title, map: e.map, mode: e.mode, length: e.mode === 'race' ? e.laps : e.mins, creator: who });
+          e.chain = { network: CH().NET, contract: CH().T, token: CH().TOKEN, symbol: CH().SYMBOL, decimals: CH().DECIMALS, id: made.id, fee: fee.toString(), feeLabel: c.fee, tx: made.tx };
           await kv(['SET', 'ev:chainmeta:' + CH().T + ':' + made.id, JSON.stringify({ id, title, at, map })], ['ZADD', 'ev:chainpending', String(at), id]);
         } catch (err) { return send(res, 502, { error: 'Could not create the paid event onchain: ' + String(err.message || err).slice(0, 160) }); }
       }
@@ -456,12 +492,12 @@ module.exports = async (req, res) => {
     if (b.cancel) {
       const who = await whoIs(req); if (!who || who !== e.creator) return send(res, 403, { error: 'Only the creator can cancel it.' });
       if (st !== 'scheduled') return send(res, 409, { error: 'It can only be cancelled before doors open.' });
-      if (e.chain && !e.chain.done && CH().enabled) { try { e.chain.cancelTx = await CH().cancel(e.chain.id); e.chain.done = now; } catch (err) { return send(res, 502, { error: 'Could not cancel onchain: ' + String(err.message || err).slice(0, 160) }); } }
+      if (e.chain && !e.chain.done && onThisChain(e)) { try { e.chain.cancelTx = await CH().cancel(e.chain.id); e.chain.done = now; e.cancelled = now; await save(e); await pushRefunds(e); } catch (err) { return send(res, 502, { error: 'Could not cancel onchain: ' + String(err.message || err).slice(0, 160) }); } }
       e.cancelled = now; await save(e); await kv(['ZREM', 'ev:list', id]); await warmCard(e);
       return send(res, 200, await view(e));
     }
     // paid events: only a signed-in wallet that paid the entry may host the room, post the order or report
-    const paidWho = async () => { if (!e.chain) return null; const who = await whoIs(req).catch(() => null); if (!who) return false; try { return (await CH().hasJoined(e.chain.id, who)) ? who : false; } catch { return false; } };
+    const paidWho = async () => { if (!e.chain) return null; if (!onThisChain(e)) return false; const who = await whoIs(req).catch(() => null); if (!who) return false; try { return (await CH().hasJoined(e.chain.id, who)) ? who : false; } catch { return false; } };
     if (b.attempt) {
       // a ranked attempt for this event: { token, seed }. Paid: entrants only. Free: anyone, still capped.
       if (st !== 'open') return send(res, 409, { error: 'Attempts open with the doors.', status: st });

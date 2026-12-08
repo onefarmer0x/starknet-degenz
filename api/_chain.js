@@ -4,11 +4,22 @@
 //   KART_NETWORK           sepolia | mainnet
 //   KART_TOURNAMENTS       DegenzTournaments contract address
 //   KART_KARTS             DegenzKarts contract address (optional: no kart NFTs without it)
-//   KART_RESULT_KEY        signs final rankings (holds no funds)
-//   KART_RELAYER_ADDRESS   the account that owns the contracts and is the karts minter: it creates events,
-//   KART_RELAYER_KEY       sends settle() and mints karts. It only pays gas; the pools never pass through it.
+//   KART_RESULT_KEY        HMAC secret for attempt tokens and room tickets (and the result key on Sepolia)
+//   KART_SIGNER_KEY        Stark private key that signs final rankings (holds no funds). Required on mainnet, where
+//                          it must be its own fresh key; on Sepolia it falls back to KART_RESULT_KEY.
+//   KART_RELAYER_ADDRESS   the account that creates events, sends settle() / cancel() and mints karts (the contract's
+//   KART_RELAYER_KEY       operator, v3; the owner on v2). It only pays gas; the pools never pass through it.
 //   KART_RPC               optional node URL
-//   KART_TOKEN             optional entry-fee token (default STRK)
+//   KART_TOKEN             entry-fee token. Sepolia default STRK; mainnet: required ($DEGENZ
+//                          0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100)
+//   KART_TOKEN_SYMBOL      shown on the site (default STRK / DEGENZ), KART_TOKEN_DECIMALS (default 18)
+//   KART_FEES              entry fees offered, in whole tokens, comma separated (Sepolia default 0.01,0.1,1,5,10;
+//                          mainnet: required)
+//   KART_MAX_FEE           largest entry fee, whole tokens; KART_MAX_POOL: largest pool (fee × max players). Both
+//                          required on mainnet. The v3 contract enforces its own caps too (set_token_cap).
+//   KART_PAID              'off' = kill switch: no new paid events, no pay buttons. Running events still settle or
+//                          refund. Pause the contract too (tools/kart-admin.js pause) to stop joins onchain at once.
+//   KART_CONTRACT_V        3 for the v3 contract (pause, operator, caps, refund_many); default 2 (Sepolia today)
 //
 // Uses starknet.js 11 (package alias `starknet11`): current nodes need RPC 0.9+ transactions. The site's sign-in
 // keeps starknet 6.24.1.
@@ -20,10 +31,24 @@ const { signResult, logsHash, CHAINS } = require('../tools/kart-result-sign.js')
 const NET = process.env.KART_NETWORK;
 const T = process.env.KART_TOURNAMENTS, K = process.env.KART_KARTS;
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
-const TOKEN = process.env.KART_TOKEN || STRK;
-const RPC = process.env.KART_RPC || (NET === 'mainnet' ? 'https://starknet-mainnet-rpc.publicnode.com' : 'https://starknet-sepolia-rpc.publicnode.com');
+const DEGENZ = '0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100'; // mainnet, 18 decimals
+const MAINNET = NET === 'mainnet';
+const TOKEN = process.env.KART_TOKEN || (MAINNET ? null : STRK); // mainnet never defaults: the token is set on purpose
+const SYMBOL = process.env.KART_TOKEN_SYMBOL || (TOKEN && BigInt(TOKEN) === BigInt(STRK) ? 'STRK' : TOKEN && BigInt(TOKEN) === BigInt(DEGENZ) ? 'DEGENZ' : 'TOKEN');
+const DECIMALS = Number.isInteger(+process.env.KART_TOKEN_DECIMALS) && +process.env.KART_TOKEN_DECIMALS >= 0 && +process.env.KART_TOKEN_DECIMALS <= 36 ? +process.env.KART_TOKEN_DECIMALS : 18;
+const V = +process.env.KART_CONTRACT_V || 2;
+// the result signer: its own key on mainnet (never the HMAC secret), the old shared key only on Sepolia
+const SIGNER = process.env.KART_SIGNER_KEY || (MAINNET ? null : process.env.KART_RESULT_KEY);
+const units = x => { const m = String(x).trim().match(/^(\d+)(?:\.(\d+))?$/); if (!m || (m[2] || '').length > DECIMALS) return null; return BigInt(m[1]) * 10n ** BigInt(DECIMALS) + BigInt(((m[2] || '') + '0'.repeat(DECIMALS)).slice(0, DECIMALS) || '0'); };
+const FEES = (process.env.KART_FEES ? process.env.KART_FEES.split(',') : MAINNET ? [] : ['0.01', '0.1', '1', '5', '10']).map(x => x.trim()).filter(x => units(x) > 0n);
+const MAX_FEE = units(process.env.KART_MAX_FEE || (MAINNET ? '' : '10')), MAX_POOL = units(process.env.KART_MAX_POOL || (MAINNET ? '' : '120'));
+// mainnet needs its own node (KART_RPC, a paid endpoint): public mainnet nodes rate-limit or drop calls, and a missed settle costs players
+const RPC = process.env.KART_RPC || (NET === 'mainnet' ? null : 'https://starknet-sepolia-rpc.publicnode.com');
 const EXPLORER = NET === 'mainnet' ? 'https://voyager.online/' : 'https://sepolia.voyager.online/';
-const enabled = !!(CHAINS[NET] && T && process.env.KART_RESULT_KEY && process.env.KART_RELAYER_ADDRESS && process.env.KART_RELAYER_KEY);
+// enabled: the server can read, settle and cancel paid events. paidOpen: new paid events and pay buttons too.
+const enabled = !!(CHAINS[NET] && RPC && T && TOKEN && SIGNER && process.env.KART_RESULT_KEY && process.env.KART_RELAYER_ADDRESS && process.env.KART_RELAYER_KEY
+  && !(MAINNET && process.env.KART_SIGNER_KEY === process.env.KART_RESULT_KEY));
+const paidOpen = enabled && String(process.env.KART_PAID || '').toLowerCase() !== 'off' && FEES.length > 0 && MAX_FEE > 0n && MAX_POOL > 0n;
 // first block to scan for this contract's events (its deploy block): scanning from 0 takes ~20 s
 const FROM_BLOCK = +(process.env.KART_FROM_BLOCK || 0);
 const KART_TYPES = ['degenz', 'slay', 'brother', 'launchy', 'schizodio', 'alf'];
@@ -79,7 +104,7 @@ const hasJoined = async (id, wallet) => (await view(T, 'has_joined', [id, wallet
 async function settle(id, ranking, times, logs) {
   const { CallData } = await sn();
   const lh = logsHash(logs);
-  const s = signResult(process.env.KART_RESULT_KEY, CHAINS[NET], T, id, ranking, times, lh);
+  const s = signResult(SIGNER, CHAINS[NET], T, id, ranking, times, lh);
   const { tx } = await send([{ contractAddress: T, entrypoint: 'settle', calldata: CallData.compile([id, ranking.length, ...ranking, times.length, ...times, lh, s.r, s.s]) }]);
   return { tx, logsHash: lh };
 }
@@ -159,6 +184,14 @@ async function results(limit = 60) {
 const refundCall = id => [{ contract_address: T, entry_point: 'claim_refund', calldata: ['0x' + BigInt(id).toString(16)] }];
 
 async function cancel(id) { return (await send([{ contractAddress: T, entrypoint: 'cancel', calldata: [id] }])).tx; }
+/** v3: push the entry fees back to every player of a cancelled or expired event (anyone may call refund_many; the
+ *  tokens only ever go to the players themselves). Batches of 20. Returns the tx hashes; [] on v2. */
+async function refundAll(id) {
+  if (V < 3) return [];
+  const players = await entrants(id), txs = [];
+  for (let i = 0; i < players.length; i += 20) { const b = players.slice(i, i + 20); txs.push((await send([{ contractAddress: T, entrypoint: 'refund_many', calldata: [id, b.length, ...b] }])).tx); }
+  return txs;
+}
 
 /** mint a kart to a winner; the type comes from the event id so it's fixed per event. */
 async function mintKart(to, seed) {
@@ -175,4 +208,4 @@ const joinCalls = async (id, feeWei) => { const { CallData, cairo, num } = await
   { contract_address: T, entry_point: 'join', calldata: [num.toHex(id)] },
 ]; };
 
-module.exports = { enabled, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };
+module.exports = { enabled, paidOpen, V, SYMBOL, DECIMALS, FEES, MAX_FEE, MAX_POOL, units, refundAll, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };
