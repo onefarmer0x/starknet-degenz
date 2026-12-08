@@ -501,7 +501,9 @@ html #scrTitle { display: grid; grid-template-columns: 1fr; grid-template-rows: 
 .start-card .btn.play::before { border-left-width: 26px; border-top-width: 17px; border-bottom-width: 17px; }
 .start-card .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .start-card .row2 > .btn { min-width: 0; }
-.start-card .minirow { display: flex; justify-content: center; gap: 8px; }
+.start-card .minirow { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; } .start-card .minirow .btn { font-size: 16px; padding: 5px 10px; }
+/* button labels never break onto two lines: a long one moves whole to the next row instead */
+.start-card .btn { white-space: nowrap; } .start-card .row2 > .btn { font-size: 19px; padding-left: 6px; padding-right: 6px; }
 .start-card .acct { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
 .start-card .acct .who { font: 800 14px var(--ui); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .start-card .acct .who small { display: block; font: 700 12px var(--ui); opacity: 0.8; }
