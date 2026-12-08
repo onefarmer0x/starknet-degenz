@@ -2729,21 +2729,24 @@ let SIM_MAPS = null, simMap = null;
 const simMapsLoad = () => SIM_MAPS ? Promise.resolve(SIM_MAPS) : fetch('/kart-maps.json').then(r => r.json()).then(j => (SIM_MAPS = j)).catch(() => null);
 simMapsLoad(); // ~300 KB, cached; needed before a ranked race starts
 const rankedRace = () => mode === 'race' && !!window.KartSim && ((net?.event && evCur) || new URLSearchParams(location.search).has('ranked'));
+// Ranked physics is pinned (KartSim.RANKED): full speed, desktop off-road cap, no rocket start, roster drivers only.
+// The attempt ({ token, seed }) comes from the server before the start (window.__kartAttempt); its seed nudges the
+// start so only a run driven live matches the server's replay. Returns why it can't, or '' when attached.
 function simAttach(k, slot) {
-  if (!SIM_MAPS?.[curMap]) return false;
+  if (!SIM_MAPS?.[curMap]) return 'Ranked physics not loaded yet';
+  const d = k.r; if (d.custom || !Object.hasOwn(KartSim.DRIVERS, d.id)) return 'Ranked races take roster drivers only, not custom coins';
+  // ?ranked (local testing, nothing is paid or submitted): a random local seed stands in for the server's attempt
+  const att = window.__kartAttempt || (new URLSearchParams(location.search).has('ranked') ? { token: null, seed: (Math.random() * 2 ** 32) >>> 0 } : null); if (!att || !Number.isInteger(att.seed)) return 'No ranked attempt from the server';
   simMap = KartSim.loadMap(SIM_MAPS[curMap]);
-  const d = k.r, stats = KartSim.driverStats(d.custom ? { id: d.id, addr: d.addr } : { id: d.id });
-  if (!stats) return false;
-  k.simK = KartSim.start(simMap, stats, slot);
-  k.simLog = { v: 1, map: curMap, laps: LAPS, slot, driver: d.custom ? { id: d.id, addr: d.addr } : { id: d.id }, band: null, offCap: null, rocket: 0, inputs: [] };
-  return true;
+  k.simK = KartSim.start(simMap, KartSim.driverStats({ id: d.id }), slot, att.seed);
+  k.simLog = { v: 2, map: curMap, laps: LAPS, slot, driver: { id: d.id }, attempt: att.token ?? null, inputs: [] };
+  return '';
 }
-function simDrive(k, throttle, brake, steer, wantDrift, band, offCap) {
+function simDrive(k, throttle, brake, steer, wantDrift) {
   const KS = KartSim, S = KS.S, s = k.simK, L = k.simLog;
-  if (s.f === 0) { L.band = Math.round(band * S); L.offCap = Math.round(offCap * S); if (k.boost >= 1.1) { L.rocket = 1; s.boost = 144; } }
   const bits = (throttle ? KS.T : 0) | (brake ? KS.B : 0) | (wantDrift ? KS.D : 0), st = Math.round(Math.max(-1, Math.min(1, steer || 0)) * 127);
   L.inputs.push([bits, st]);
-  const lap0 = s.lap; KS.step(simMap, s, bits, st, L.band, L.offCap);
+  const lap0 = s.lap; KS.step(simMap, s, bits, st, KS.RANKED.band, KS.RANKED.offCap);
   // mirror the integer state onto the kart, so rendering, HUD, camera and the network stream work as usual
   const p = k.m.position; p.x = s.x / S; p.z = s.z / S; k.y = s.y / S; k.vy = s.vy / S; p.y = k.y;
   k.heading = s.h / KS.RAD; k.speed = s.speed / S; k.boost = s.boost / KS.HZ;
@@ -2756,7 +2759,7 @@ function simDrive(k, throttle, brake, steer, wantDrift, band, offCap) {
   return k.drifting ? k.driftDir * (0.75 + 0.55 * (steer * k.driftDir + 1) / 2) : steer;
 }
 // the run log for the server (evSelfReport sends this): null when your kart isn't sim-driven this race
-window.__kartRunLog = () => { const k = ME(); if (!k?.simLog) return null; const L = k.simLog; return { v: 1, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, band: L.band ?? 10000, offCap: L.offCap ?? 4500, rocket: L.rocket, steps: L.inputs.length, finishSteps: L.finishSteps ?? null, rle: KartSim.encode(L.inputs) }; };
+window.__kartRunLog = () => { const k = ME(); if (!k?.simLog) return null; const L = k.simLog; return { v: 2, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, band: KartSim.RANKED.band, offCap: KartSim.RANKED.offCap, rocket: 0, attempt: L.attempt, steps: L.inputs.length, finishSteps: L.finishSteps ?? null, rle: KartSim.encode(L.inputs) }; };
 function stepKart(k, dt) {
   const r = !k.human && botStats ? { ...k.r, spd: botStats.spd, acc: botStats.acc } : k.r;
   if (k.rolling > 0 && (k.rolling -= dt) <= 0) {
@@ -2819,7 +2822,7 @@ function stepKart(k, dt) {
   if (window.__kartRec) window.__kartRec(k, 'in', { throttle, brake, steer, wantDrift, band, offCap: k.isPlayer && touchUI() ? 0.65 : 0.45 }); // kart-sim.js test harness only
   // ranked / tournament races: your kart is driven by the deterministic kart-sim.js, so the server can replay it
   let turn = steer;
-  if (k.simK) turn = simDrive(k, throttle, brake, steer, wantDrift, band, k.isPlayer && touchUI() ? 0.65 : 0.45);
+  if (k.simK) turn = simDrive(k, throttle, brake, steer, wantDrift);
   else {
   const max = maxBase * band * (off ? (k.isPlayer && touchUI() ? 0.65 : 0.45) : 1) * (k.boost > 0 ? 1.35 : 1);
   if (k.spin > 0) { k.spin -= dt; throttle = 0; steer = 0; k.m.rotation.y += dt * 14; }
@@ -3700,7 +3703,7 @@ function startGame(opts = {}) {
   });
   { const hum = karts.filter(k => k.human); botStats = hum.length ? { spd: hum.reduce((s, k) => s + k.r.spd, 0) / hum.length, acc: hum.reduce((s, k) => s + k.r.acc, 0) / hum.length } : null; }
   // ranked / tournament: your own kart runs on kart-sim.js (see simDrive); slot = the grid slot makeKart used
-  if (rankedRace()) { const me = karts[meIdx]; if (me && !me.remote && !simAttach(me, roster.length - 1 - meIdx)) logEvent('⚠️ Ranked physics not loaded yet: this race is unranked for you'); }
+  if (rankedRace()) { const me = karts[meIdx]; if (me && !me.remote) { const why = simAttach(me, roster.length - 1 - meIdx); if (why) logEvent('⚠️ ' + why + ': this race is unranked for you'); } }
   finishOrder = []; raceT = 0; countdown = 3.999; state = 'countdown'; raceEndAt = 0;
   bumpFreeUntil = performance.now() + 9000; karts.forEach(k => k.noBumpUntil = 0); // 4 s countdown + 5 s
   Object.assign(bonus, { xp: 0, combo: 0, comboT: -9, best: 0, boostT: 0, list: {} }); $('hXpBoost').hidden = true;

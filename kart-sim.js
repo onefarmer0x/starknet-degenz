@@ -74,15 +74,21 @@
   }
 
   // ---------- kart ----------
-  // stats: driver spd/acc/hnd (1..10), grid slot as in makeKart
-  function start(M, stats, slot = 0) {
+  // stats: driver spd/acc/hnd (1..10), grid slot as in makeKart.
+  // seed (uint32, ranked attempts): nudges the start by up to ±1 m and ±0.7°, so about 60% of input logs recorded under
+  // another seed no longer finish (tools/kartsim/redteam.js). That is a second layer only: what stops a reused log is
+  // the server binding each log to a one-time attempt token (event + wallet + expiry). A live-driven lap's time moves
+  // by about ±2 frames with the nudge; best-of-N attempts evens that out.
+  function start(M, stats, slot = 0, seed = null) {
     const N = M.N, i = (N - 14 - Math.floor(slot / 2) * 10 + N) % N, lane = (slot % 2 ? 1 : -1) * 55000;
-    return {
+    const k = {
       spd: stats.spd, acc: stats.acc, hnd: stats.hnd,
       x: M.px[i] + idiv(M.nx[i] * lane, S), z: M.pz[i] + idiv(M.nz[i] * lane, S), y: 0, vy: 0, h: M.hd[i], speed: 0,
       boost: 0, drifting: 0, driftDir: 0, driftT: 0, wallT: 0, grounded: 1, lastG: null, side: 0,
       idx: i, lap: 0, passedHalf: 0, progress: 0, f: 0,
     };
+    if (seed != null) { const r = rng(seed), j = n => (r() % (2 * n + 1)) - n; k.x += j(10000); k.z += j(10000); k.h = wrap(k.h + j(2000)); }
+    return k;
   }
   // one input per step: bits (1 throttle, 2 brake, 4 drift, 8 item) and steer as int8 (-127..127, + = left)
   const T = 1, B = 2, D = 4, I = 8;
@@ -174,36 +180,43 @@
   function decode(rle) { const out = []; for (const [n, b, s] of rle) for (let i = 0; i < n; i++) out.push([b, s]); return out; }
   // opts: band / offCap (× S), rocket (rocket start: 1.2 s of boost on the first step)
   function replay(M, stats, inputs, slot = 0, laps = 1, opts = {}) {
-    const k = start(M, stats, slot), band = opts.band ?? S, offCap = opts.offCap ?? 4500;
+    const k = start(M, stats, slot, opts.seed ?? null), band = opts.band ?? S, offCap = opts.offCap ?? 4500;
     if (opts.rocket) k.boost = 144;
     for (const [b, s] of inputs) { step(M, k, b, s, band, offCap); if (k.lap >= laps) return { finished: true, steps: k.f, timeMs: idiv(k.f * 1000, HZ), state: snapshot(k) }; }
     return { finished: false, steps: k.f, state: snapshot(k) };
   }
 
   // ---------- ranked run logs (what the browser sends, what the server replays) ----------
-  // log: { v: 1, map, laps, slot, driver: { id, addr? }, band, offCap, rocket, steps, rle: [[count, bits, steer], ...] }
+  // log: { v: 2, map, laps, slot, driver: { id }, band, offCap, rocket, attempt, steps, rle: [[count, bits, steer], ...] }
+  // Ranked physics is pinned, the same for everyone: full speed band, desktop off-road cap, no rocket start, roster
+  // drivers only (custom-coin stats come from the address, so an address could be ground to 9/9/9).
+  const RANKED = { band: S, offCap: 4500 };
   const DRIVERS = { degenz: [7, 7, 7], slay: [9, 5, 6], brother: [6, 9, 7], launchy: [10, 6, 4], schizodio: [6, 7, 9], alf: [7, 8, 8] };
   // custom coins: stats come from the token address, the same formula as race.html's garage
   function driverStats(d) {
-    if (d && DRIVERS[d.id]) { const [spd, acc, hnd] = DRIVERS[d.id]; return { spd, acc, hnd }; }
+    if (d && Object.hasOwn(DRIVERS, d.id)) { const [spd, acc, hnd] = DRIVERS[d.id]; return { spd, acc, hnd }; }
     if (d && typeof d.addr === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(d.addr) && d.id === 'c_' + d.addr.slice(-10)) {
       const h = BigInt(d.addr), stat = n => 5 + Number((h >> BigInt(n * 8)) % 5n); return { spd: stat(1), acc: stat(2), hnd: stat(3) };
     }
     return null;
   }
-  // checks a log against the race it claims to be from and replays it. expect: { map, laps } fixed by the server.
+  // checks a log against the race it claims to be from and replays it. expect: { map, laps, seed } fixed by the server.
+  // seed: the attempt's seed. The server checks the attempt token itself (signature, owner, expiry) and passes its seed.
   // Rejects anything the game can't produce (Corsair lesson: never trust the client, reject illegal inputs).
   function verifyRun(maps, log, expect = {}) {
     const bad = reason => ({ ok: false, reason });
-    if (!log || log.v !== 1) return bad('version');
+    if (!log || log.v !== 2) return bad('version');
+    if (!Number.isInteger(expect.seed) || expect.seed < 0 || expect.seed > 0xffffffff) return bad('no attempt');
     if (expect.map && log.map !== expect.map) return bad('map');
     if (expect.laps && log.laps !== expect.laps) return bad('laps');
     if (!maps[log.map]) return bad('unknown map');
     if (!Number.isInteger(log.laps) || log.laps < 1 || log.laps > 5) return bad('laps');
     if (!Number.isInteger(log.slot) || log.slot < 0 || log.slot > 11) return bad('slot');
-    if (!Number.isInteger(log.band) || log.band < 7000 || log.band > S) return bad('band');
-    if (log.offCap !== 4500 && log.offCap !== 6500) return bad('offCap');
-    const stats = driverStats(log.driver); if (!stats) return bad('driver');
+    if (log.band !== RANKED.band) return bad('band');
+    if (log.offCap !== RANKED.offCap) return bad('offCap');
+    if (log.rocket) return bad('rocket');
+    if (!log.driver || !Object.hasOwn(DRIVERS, log.driver.id)) return bad('driver');
+    const stats = driverStats({ id: log.driver.id });
     if (!Array.isArray(log.rle) || log.rle.length > 200000) return bad('inputs');
     let total = 0;
     for (const r of log.rle) {
@@ -213,10 +226,10 @@
       total += n; if (total > log.laps * 120 * HZ) return bad('too long'); // 2 minutes a lap at most
     }
     const M = maps[log.map].__sim || (maps[log.map].__sim = loadMap(maps[log.map]));
-    const r = replay(M, stats, decode(log.rle), log.slot, log.laps, { band: log.band, offCap: log.offCap, rocket: !!log.rocket });
+    const r = replay(M, stats, decode(log.rle), log.slot, log.laps, { ...RANKED, seed: expect.seed });
     return { ok: true, finished: r.finished, timeMs: r.finished ? r.timeMs : null, steps: r.steps, stats };
   }
 
-  const api = { S, HZ, A, RAD, T, B, D, I, idiv, isqrt, isin, icos, iatan2, rng, loadMap, groundAt, start, step, track, snapshot, encode, decode, replay, driverStats, verifyRun };
+  const api = { S, HZ, A, RAD, T, B, D, I, idiv, isqrt, isin, icos, iatan2, rng, loadMap, groundAt, start, step, track, snapshot, encode, decode, replay, driverStats, verifyRun, RANKED, DRIVERS };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.KartSim = api;
 })(typeof window !== 'undefined' ? window : globalThis);
