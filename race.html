@@ -490,6 +490,10 @@ html #scrTitle { display: grid; grid-template-columns: 1fr; grid-template-rows: 
 .start-card .btn.play::before { border-left-width: 26px; border-top-width: 17px; border-bottom-width: 17px; }
 .start-card .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .start-card .minirow { display: flex; justify-content: center; gap: 8px; }
+.start-card .acct { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
+.start-card .acct .who { font: 800 14px var(--ui); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-card .acct .who small { display: block; font: 700 12px var(--ui); opacity: 0.8; }
+.start-card .acct .btn { flex: none; }
 .start-card .recs { display: grid; gap: 8px; }
 .start-card .hint { margin: 0; text-align: center; }
 @media (max-height: 560px) { .start-card { gap: 7px; padding: 10px 14px; } .start-card .logo { font-size: 32px; margin: 0; } .start-card .field .lbl { display: none; } .start-card .hint { display: none; } }
@@ -523,7 +527,7 @@ html .maps-head b { font-size: 22px; }
       <div class="me-card"><img id="meImg" alt=""><div><b id="meName">DEGENZ</b><small id="meCoin">Starknet Degenz</small></div></div>
       <button class="btn small" id="btnCustomize" type="button">🔧 Driver</button>
     </div>
-    <div class="field"><label class="lbl" for="cfgName">Your name</label><input class="input" id="cfgName" maxlength="14" placeholder="Wolf" autocomplete="off"></div>
+    <div class="acct" id="acctRow"></div>
     <div class="lvlcard" id="lvlCard"></div>
     <button class="btn yellow play" id="btnPlay" type="button">RACE</button>
     <button class="btn openrooms" id="btnOpenRooms" type="button">👥 Play with friends <small id="openCount"></small></button>
@@ -554,6 +558,7 @@ html .maps-head b { font-size: 22px; }
   <div class="panel modal-card" role="dialog" aria-labelledby="garageTitle">
     <button class="btn red round close" data-close type="button" aria-label="Close">✕</button>
     <h2 class="t" id="garageTitle">Pick your driver</h2>
+    <div class="field"><label class="lbl" for="cfgName">Your racing name</label><input class="input" id="cfgName" maxlength="14" placeholder="Wolf" autocomplete="off"></div>
     <div class="roster" id="roster" role="group" aria-label="Drivers"></div>
     <div class="panel dark addbox" id="addbox" hidden>
       <span class="lbl">Add a Starknet memecoin</span>
@@ -4176,6 +4181,14 @@ document.querySelectorAll('.seg[data-cfg]').forEach(seg => seg.addEventListener(
 }));
 function setName(v) { cfg.name = v.replace(/[^\w .-]/g, '').slice(0, 14); saveCfg(); syncMeToRoom(); }
 $('cfgName').addEventListener('input', e => setName(e.target.value));
+// the title's account row: sign in (wallet, via account.js) or who you are. Your racing name lives in the Driver screen.
+function renderAcct() {
+  const box = $('acctRow'), a = window.DegenzAccount?.address, esc = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+  if (a) box.innerHTML = `<div class="who">✅ ${esc(myName())}<small>Signed in · ${esc(a.slice(0, 6) + '…' + a.slice(-4))}</small></div>`;
+  else box.innerHTML = `<div class="who">👤 ${esc(myName())}<small>Guest: progress stays on this device</small></div><button class="btn small yellow" type="button" data-acctsignin>🔑 Sign in</button>`;
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-acctsignin]')) window.DegenzAccount?.signIn(); });
+window.addEventListener('degenz:auth', renderAcct); $('cfgName').addEventListener('input', renderAcct); renderAcct();
 $('roomName').addEventListener('input', e => setName(e.target.value));
 $('btnRoomDriver').addEventListener('click', () => { renderGarage(); show('scrGarage'); });
 // your name or driver changed while sitting in a room: the host updates its own entry, guests re-introduce themselves
