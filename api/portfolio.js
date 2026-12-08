@@ -42,16 +42,22 @@ async function tokenList() {
 }
 
 // ---------- balances: batched starknet_call, balanceOf then balance_of for the ones that errored ----------
+const CONTRACT_ERR = new Set([20, 21, 28, 40, 41]); // Starknet: contract not found, entry point not found, class hash not found, contract error, transaction execution error
+const coolUntil = new Map(); // url -> time it may be used again
 async function rpcBatch(calls) {
   const body = calls.map((c, id) => ({ jsonrpc: '2.0', id, method: 'starknet_call', params: { request: { contract_address: c.a, entry_point_selector: c.sel, calldata: c.calldata || [c.who] }, block_id: 'latest' } }));
   // free RPCs rate-limit big bursts (429): wait and retry, then move on to the next one. A slow one is dropped after 12 s.
-  for (const url of RPCS) {
+  const live = RPCS.filter(u => !(coolUntil.get(u) > Date.now()));
+  for (const url of live.length ? live : RPCS) {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
         if (r.status === 429) { await new Promise(w => setTimeout(w, 1200 * (attempt + 1))); continue; }
         const out = await r.json(); if (!Array.isArray(out)) throw new Error('rpc batch');
-        const byId = new Map(out.map(x => [x.id, x])); return calls.map((_, i) => byId.get(i));
+        const byId = new Map(out.map(x => [x.id, x])), rows = calls.map((_, i) => byId.get(i));
+        // every call must have a result or a contract error; anything else (rate limit, quota, server) means busy
+        if (rows.some(x => !x || (!x.result && !CONTRACT_ERR.has(x.error?.code)))) { coolUntil.set(url, Date.now() + 30e3); break; }
+        return rows;
       } catch { break; }
     }
   }
