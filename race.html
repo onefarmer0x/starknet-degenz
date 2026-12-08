@@ -4205,6 +4205,9 @@ function show(which) {
   $('lobbyCorner').hidden = which !== 'scrTitle';
   $('hud').hidden = which !== 'hud' && which !== 'scrPause';
   if (which !== 'hud' && typeof setTouch === 'function') setTouch(false);
+  // Meme Wars has its own share page (/memewars, with its own preview image): keep that in the address bar while it's open
+  if (which === 'scrMW') { if (location.pathname !== '/memewars') history.replaceState(null, '', '/memewars'); }
+  else if (location.pathname === '/memewars') history.replaceState(null, '', '/race');
 }
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function renderLobby() {
