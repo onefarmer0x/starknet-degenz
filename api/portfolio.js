@@ -8,7 +8,7 @@
 // Built for many visitors: prices/pools (5 min) and whole scans (60 s) are shared through Redis, and each visitor
 // can start at most SCAN_LIMIT fresh scans a minute.
 const RPCS = ((process.env.STARKNET_RPC ? process.env.STARKNET_RPC + ',' : '') + 'https://starknet-rpc.publicnode.com,https://api.zan.top/public/starknet-mainnet').split(',').map(s => s.trim()).filter(Boolean);
-const SCAN_LIMIT = 10;
+const SCAN_LIMIT = 30; // the page scans every saved wallet on sign-in and on Refresh in the All view
 const RURL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const RTOK = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 const VOYAGER = process.env.VOYAGER_API_KEY;
@@ -42,7 +42,11 @@ async function tokenList() {
 }
 
 // ---------- balances: batched starknet_call, balanceOf then balance_of for the ones that errored ----------
+const host = u => { try { return new URL(u).hostname.split('.').slice(-2, -1)[0]; } catch { return '?'; } }; // provider name only, never the key
 const CONTRACT_ERR = new Set([20, 21, 28, 40, 41]); // Starknet: contract not found, entry point not found, class hash not found, contract error, transaction execution error
+let stats = null; // filled in during one scan, logged at the end
+const bump = (k, n = 1) => { if (stats) stats[k] = (stats[k] || 0) + n; };
+const log = (o) => { try { console.log(JSON.stringify({ at: new Date().toISOString(), ...o })); } catch {} };
 const coolUntil = new Map(); // url -> time it may be used again
 async function rpcBatch(calls) {
   const body = calls.map((c, id) => ({ jsonrpc: '2.0', id, method: 'starknet_call', params: { request: { contract_address: c.a, entry_point_selector: c.sel, calldata: c.calldata || [c.who] }, block_id: 'latest' } }));
@@ -52,13 +56,13 @@ async function rpcBatch(calls) {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
-        if (r.status === 429) { await new Promise(w => setTimeout(w, 1200 * (attempt + 1))); continue; }
+        if (r.status === 429) { bump('rpc429:' + host(url)); await new Promise(w => setTimeout(w, 1200 * (attempt + 1))); continue; }
         const out = await r.json(); if (!Array.isArray(out)) throw new Error('rpc batch');
         const byId = new Map(out.map(x => [x.id, x])), rows = calls.map((_, i) => byId.get(i));
         // every call must have a result or a contract error; anything else (rate limit, quota, server) means busy
-        if (rows.some(x => !x || (!x.result && !CONTRACT_ERR.has(x.error?.code)))) { coolUntil.set(url, Date.now() + 30e3); break; }
-        return rows;
-      } catch { break; }
+        if (rows.some(x => !x || (!x.result && !CONTRACT_ERR.has(x.error?.code)))) { coolUntil.set(url, Date.now() + 30e3); bump('rpcBusy:' + host(url)); log({ ev: 'rpc-busy', rpc: host(url), sample: (rows.find(x => x?.error) || {}).error?.message?.slice(0, 80) }); break; }
+        bump('rpc:' + host(url)); return rows;
+      } catch (e) { bump('rpcFail:' + host(url)); log({ ev: 'rpc-fail', rpc: host(url), err: String(e.message || e).slice(0, 80) }); break; }
     }
   }
   throw new Error('rpc unavailable');
@@ -98,7 +102,10 @@ async function balances(who, tokens) {
 async function avnuMarket(fresh) {
   if (mem.market && Date.now() - mem.marketAt < (fresh ? 30e3 : 300e3)) return mem.market;
   const m = new Map();
-  try { for (const t of await getJson('https://starknet.impulse.avnu.fi/v1/tokens')) if (t.market?.currentPrice) m.set(norm(t.address), t.market.currentPrice); } catch {}
+  try { for (const t of await getJson('https://starknet.impulse.avnu.fi/v1/tokens', { signal: AbortSignal.timeout(10000) })) if (t.market?.currentPrice) m.set(norm(t.address), t.market.currentPrice); }
+  catch (e) { log({ ev: 'avnu-prices-fail', err: String(e.message || e).slice(0, 80), keptOld: mem.market?.size || 0 }); }
+  if (stats) stats.avnuPrices = m.size;
+  if (!m.size) { if (mem.market?.size) { mem.marketAt = Date.now() - 270e3; return mem.market; } return m; } // failed: keep the last good list, try again in 30 s
   mem.market = m; mem.marketAt = Date.now(); return m;
 }
 async function gecko(addrs, force) { // fresh (Refresh button): prices at most ~30 s old
@@ -108,7 +115,7 @@ async function gecko(addrs, force) { // fresh (Refresh button): prices at most ~
     const [vals] = await redis(['MGET', ...need.map(a => 'pf:gk:' + a)]).catch(() => [[]]);
     need = need.filter((a, i) => { const v = vals?.[i] && JSON.parse(vals[i]); if (!v || (force && Date.now() - v.at > 30e3)) return true; out[a] = mem.gecko[a] = v; return false; });
   }
-  const fresh = [];
+  const fresh = []; bump('geckoCached', addrs.length - need.length); bump('geckoAsked', need.length);
   for (let i = 0; i < need.length; i += 30) {
     const ch = need.slice(i, i + 30);
     try {
@@ -122,7 +129,10 @@ async function gecko(addrs, force) { // fresh (Refresh button): prices at most ~
         };
       }
       for (const a of ch) if (!out[a]) { fresh.push(a); out[a] = mem.gecko[a] = { at: Date.now(), price: null, img: '', pool: null }; }
-    } catch { delayed = true; } // rate limited: those tokens fall back to AVNU prices this time
+    } catch (e) { // rate limited: use the last price we had for those tokens, else AVNU's
+      delayed = true; bump('gecko429', ch.length); if (stats) stats.geckoErr = String(e.message || e).slice(-40);
+      for (const a of ch) if (!out[a] && mem.gecko[a]) { out[a] = mem.gecko[a]; bump('geckoStale'); }
+    }
   }
   if (fresh.length && RURL) await redis(...fresh.map(a => ['SET', 'pf:gk:' + a, JSON.stringify(out[a]), 'EX', 300])).catch(() => {});
   return { map: out, delayed };
@@ -178,6 +188,7 @@ module.exports = async (req, res) => {
     const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim() || 'anon';
     const [n] = await redis(['INCR', `pf:rl:${ip}:${Math.floor(Date.now() / 60e3)}`], ['EXPIRE', `pf:rl:${ip}:${Math.floor(Date.now() / 60e3)}`, 90]).catch(() => [0]);
     if (n > SCAN_LIMIT) return send(res, 429, { error: 'Too many scans in a minute, wait a moment and try again.' });
+    stats = {}; const t0 = Date.now();
     const [list, market, nf] = await Promise.all([tokenList(), avnuMarket(!!q.get('fresh')), nfts(who)]);
     const bal = await balances(who, list);
     const held = list.filter(t => bal.has(t.a));
@@ -190,9 +201,11 @@ module.exports = async (req, res) => {
     // totalUsd only counts verified tokens or ones with a real pool (spam guard)
     const data = { address: who, at: Date.now(), totalUsd: tokens.reduce((s, t) => s + (t.counted ? t.value : 0), 0), tokens, scanned: list.length, nfts: nf.list, nftNote: nf.note, pricesDelayed: delayed };
     mem.result[who] = { at: Date.now(), data };
+    log({ ev: 'scan', wallet: who.slice(0, 8) + '…' + who.slice(-4), fresh: !!q.get('fresh'), ms: Date.now() - t0, tokens: tokens.length, priced: tokens.filter(t => t.price != null).length, counted: tokens.filter(t => t.counted).length, totalUsd: Math.round(data.totalUsd), delayed, ...stats }); stats = null;
     if (!delayed) await redis(['SET', 'pf:res:' + who, JSON.stringify(data), 'EX', 180]).catch(() => {}); // don't share a scan with missing prices
     send(res, 200, data);
   } catch (e) {
+    log({ ev: 'scan-fail', wallet: who.slice(0, 8) + '…' + who.slice(-4), err: String(e.message || e).slice(0, 120), ...(stats || {}) }); stats = null;
     send(res, 502, { error: 'Could not read the wallet right now (' + e.message + ')' });
   }
 };

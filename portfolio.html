@@ -440,7 +440,7 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
     $('allocK').innerHTML = al.map(p => `<span><i style="background:${p.c}"></i><b>${esc(p.s)}</b> ${p.p < 0.1 ? '<0.1' : p.p.toFixed(p.p < 10 ? 1 : 0)}%</span>`).join('');
     const nftOn = !!c.nfts; $('nftStat').hidden = $('nftTab').hidden = !nftOn; $('summary').classList.toggle('two', !nftOn); if (!nftOn && tab === 'nfts') tab = 'tokens';
     $('tools').hidden = tab !== 'tokens' || !c.tokens.length;
-    $('sTotalSub').innerHTML = c.loading ? '<span class="loading"></span>Scanning…' : errs.length ? `⚠ ${errs.length} wallet${errs.length > 1 ? 's' : ''} failed to load` : c.delayed ? '⏳ Some prices are delayed (busy price feed), refresh in a minute' : c.addrs.length > 1 ? `across ${c.addrs.length} wallets${view.startsWith('b:') ? ' in ' + esc(bundleOf(view.slice(2)).name) : ''}` : '';
+    $('sTotalSub').innerHTML = c.loading ? '<span class="loading"></span>Scanning…' : errs.length ? `⚠ Couldn't refresh ${errs.map(a => esc(nameOf(st.wallets.find(w => w.a === a) || { a }))).join(', ')}${errs.some(a => data[a]?.stale) ? ' (showing earlier numbers)' : ''} · <a href="#" data-retry>retry</a>` : c.delayed ? '⏳ Some prices are delayed (busy price feed), refresh in a minute' : c.addrs.length > 1 ? `across ${c.addrs.length} wallets${view.startsWith('b:') ? ' in ' + esc(bundleOf(view.slice(2)).name) : ''}` : '';
     $('sTokens').textContent = real.length; $('sTokSub').textContent = rest.length ? `+${rest.length} unpriced / spam` : '';
     $('sNfts').textContent = c.nfts ? c.nfts.reduce((s, n) => s + (n.count || 1), 0) : '–'; $('sNftSub').textContent = c.nfts ? `${c.nfts.length} collections` : 'not connected';
     $('perWalletBox').hidden = c.addrs.length < 2; $('perWallet').checked = perWallet;
@@ -463,12 +463,26 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
       : `<div class="empty">🖼️ NFT scanning is coming soon.<br><small>${esc(c.nftNote || '')}</small></div>`;
   }
 
-  async function load(a, fresh) {
+  const loadQ = []; let loadBusy = 0;
+  function load(a, fresh) {
     data[a] = { ...(data[a] || {}), loading: true, error: null }; render();
+    if (!loadQ.some(x => x.a === a)) loadQ.push({ a, fresh, tries: 0 }); pumpLoad();
+  }
+  function pumpLoad() {
+    while (loadBusy < 2 && loadQ.length) { const job = loadQ.shift(); loadBusy++; loadOne(job).finally(() => { loadBusy--; pumpLoad(); }); }
+  }
+  async function loadOne(job) {
+    const { a, fresh } = job, keep = data[a]?.tokens ? data[a] : null; // last good numbers stay on screen if this fails
+    let err = null;
     try {
-      const r = await fetch(`/api/portfolio?address=${a}${fresh ? '&fresh=1' : ''}`), j = await r.json();
-      data[a] = r.ok ? j : { error: j.error || 'Could not load this wallet.' };
-    } catch { data[a] = { error: 'Network error, try again.' }; }
+      const r = await fetch(`/api/portfolio?address=${a}${fresh ? '&fresh=1' : ''}`), j = await r.json().catch(() => ({}));
+      if (r.ok) { data[a] = j; render(); return; }
+      if ((r.status === 429 || r.status === 502) && job.tries < 3) { // scan limit or busy RPC: try again shortly by itself
+        job.tries++; setTimeout(() => { loadQ.push(job); pumpLoad(); }, 15000 * job.tries); return;
+      }
+      err = j.error || 'Could not load this wallet.';
+    } catch { err = 'Network error, try again.'; }
+    data[a] = keep ? { ...keep, loading: false, error: err, stale: true } : { error: err };
     render();
   }
 
@@ -542,6 +556,7 @@ tr.degenz td:first-child { box-shadow: inset 3px 0 0 var(--pf-ember); }
   });
   $('pTokens').addEventListener('keydown', e => { const tr = e.target.closest?.('tr.tr-tok'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleTok(tr.dataset.tok); } });
   $('refresh').addEventListener('click', () => viewAddrs().forEach(a => load(a, true)));
+  $('sTotalSub').addEventListener('click', e => { if (e.target.closest('[data-retry]')) { e.preventDefault(); viewAddrs().filter(a => data[a]?.error).forEach(a => load(a, true)); } });
   $('q').addEventListener('input', renderSoon); $('sort').addEventListener('change', render); $('dust').addEventListener('change', render);
   $('pTokens').addEventListener('click', e => { if (e.target.closest('[data-dust]')) { e.preventDefault(); $('dust').checked = false; render(); } });
 
