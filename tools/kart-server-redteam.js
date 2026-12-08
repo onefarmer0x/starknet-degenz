@@ -233,7 +233,7 @@ function drive(mapId, laps, seed, token, slot = 0) {
     check('kill switch: no fee picker and no pay button, history and refunds still reachable', lst.j?.paid?.open === false && lst.j.paid.fees.length === 0 && !vw.j?.chain?.joinCalls, JSON.stringify(lst.j?.paid));
     const rb = await post('bob', { report: kid, slot: 1, run: drive('night', 1, b.j.seed, b.j.token, 1) });
     const re = await post('eve', { report: kid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });;
-    const realNow = Date.now; Date.now = () => rk.j.at + 1000; await call('GET', '/api/events?id=' + kid); Date.now = realNow;
+    const realNow = Date.now; Date.now = () => rk.j.at + 61000; await call('GET', '/api/events?id=' + kid); Date.now = realNow;
     check('kill switch: a running event still settles', settled.some(x => x.id === kc));
     CHF.paidOpen = true;
   }
@@ -244,7 +244,7 @@ function drive(mapId, laps, seed, token, slot = 0) {
     await post('bob', { report: lid, slot: 1, run: drive('night', 1, b.j.seed, b.j.token, 1) });
     await post('eve', { report: lid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });
     statusOv.set(lc, 'settled'); // an earlier settle tx landed after the server stopped waiting for it
-    const before = settled.length, realNow = Date.now; Date.now = () => r.j.at + 1000;
+    const before = settled.length, realNow = Date.now; Date.now = () => r.j.at + 61000;
     const v = await call('GET', '/api/events?id=' + lid); Date.now = realNow;
     check('a settle that already landed is recorded, never sent twice', settled.length === before && v.j?.status === 'finished', settled.length - before + ' new settles, status ' + v.j?.status);
   }
@@ -298,6 +298,57 @@ function drive(mapId, laps, seed, token, slot = 0) {
   const noKeyTicket = await post(null, { ticket: id, wallet: W.bob, value: 'x'.repeat(32) });
   check('no KART_RESULT_KEY: tickets fail closed', noKeyTicket.j?.ok === false);
   process.env.KART_RESULT_KEY = 'redteam-test-key';
+
+  // ---- mainnet review fixes: RPC errors (H1), early settle (M4), expiry (M5), unconfirmed tx (L2), queued mint (M2)
+  {
+    const r = await post('host', { create: { at: soon, title: 'RPC trouble', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const rid = r.j.id, rc = r.j.chain.id; paid.set(rc, new Set([BigInt(W.bob), BigInt(W.eve)]));
+    const b = await post('bob', { attempt: rid }); // bob's "paid" is now cached
+    const hj = CHF.hasJoined; CHF.hasJoined = async () => { throw new Error('429 too many requests'); };
+    const e1 = await post('eve', { attempt: rid });
+    check('RPC error on the paid check: 503 (the page retries), never a 403', e1.code === 503 && e1.j?.retry === true, String(e1.code));
+    const rb = await post('bob', { report: rid, slot: 1, run: drive('night', 1, b.j.seed, b.j.token, 1) });
+    check('an entrant already seen as paid still reports during an RPC outage (cached yes)', rb.code === 200 && rb.j?.verified === true, rb.code + ' ' + JSON.stringify(rb.j).slice(0, 80));
+    CHF.hasJoined = hj;
+    const me = CHF.myEvents; CHF.myEvents = async () => { throw new Error('rpc down'); };
+    const mine = await call('GET', '/api/events?mine=1', { who: 'bob' });
+    check('?mine: an RPC error is a 503, not an empty list (refund buttons never vanish)', mine.code === 503, String(mine.code));
+    CHF.myEvents = me;
+    const e = await post('eve', { attempt: rid });
+    await post('eve', { report: rid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });
+    const s0 = settled.length, realNow = Date.now;
+    Date.now = () => r.j.at + 1000; await call('GET', '/api/events?id=' + rid);
+    check('every entrant reported: still no settle in the first minute after the start (late joins)', settled.length === s0);
+    paid.get(rc).add(BigInt(W.host)); // a join mined right at the start, not reported yet
+    Date.now = () => r.j.at + 61000; await call('GET', '/api/events?id=' + rid);
+    check('an entrant the contract counts but who has not reported holds the early settle', settled.length === s0);
+    paid.get(rc).delete(BigInt(W.host));
+    await call('GET', '/api/events?id=' + rid);
+    check('… and with every onchain entrant reported it settles after that minute', settled.length === s0 + 1);
+    let kart = null;
+    for (let i = 0; i < 40 && !kart; i++) { mem.delete('ev:sweeplock'); await call('GET', '/api/events?cron=1', { headers: { authorization: 'Bearer cron-test-secret' } }); kart = JSON.parse(mem.get('ev:' + rid) || '{}').chain?.kart; }
+    check('the winner’s kart is minted by a later sweep, not inside the settle', !!kart, JSON.stringify(kart));
+    Date.now = realNow;
+  }
+  {
+    const r = await post('host', { create: { at: soon, title: 'Slow tx', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const sid = r.j.id, sc = r.j.chain.id; paid.set(sc, new Set([BigInt(W.bob), BigInt(W.eve)]));
+    const b = await post('bob', { attempt: sid }), e = await post('eve', { attempt: sid });
+    await post('bob', { report: sid, slot: 1, run: drive('night', 1, b.j.seed, b.j.token, 1) });
+    await post('eve', { report: sid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });
+    const st = CHF.settle; let sends = 0; CHF.settle = async () => { sends++; throw Object.assign(new Error('tx sent, not confirmed yet: 0xslow'), { txHash: '0xslow' }); };
+    const realNow = Date.now; Date.now = () => r.j.at + 61000;
+    await call('GET', '/api/events?id=' + sid); await call('GET', '/api/events?id=' + sid);
+    Date.now = realNow; CHF.settle = st;
+    check('a settle tx that timed out is not sent again while it may still land', sends === 1 && JSON.parse(mem.get('ev:' + sid)).chain.pendingTx === '0xslow', sends + ' sends');
+  }
+  {
+    const r = await post('host', { create: { at: soon, title: 'Never settled', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const xc = r.j.chain.id; paid.set(xc, new Set([BigInt(W.bob), BigInt(W.eve)]));
+    const s0 = settled.length, realNow = Date.now; Date.now = () => r.j.at + 7 * 86400000 + 120000;
+    const v = await call('GET', '/api/events?id=' + r.j.id); Date.now = realNow;
+    check('past the contract’s 7-day window: no settle, refunds pushed (refund_many)', settled.length === s0 && refunded.includes(xc) && !cancelled.includes(xc) && v.j?.status === 'cancelled', v.j?.status);
+  }
 
   // ---- free events still work end to end
   const f2 = await post('host', { create: { at: soon, title: 'Free race 2', map: 'bonfire', laps: 1 } });

@@ -59,12 +59,26 @@ const r = async () => (relayer ||= new (await sn()).Account({ provider: await p(
 const hex = x => '0x' + BigInt(x).toString(16);
 const view = async (contract, entrypoint, calldata = []) => (await (await p()).callContract({ contractAddress: contract, entrypoint, calldata })).map(x => BigInt(x));
 
+// One relayer account sends everything, from many server instances: events.js installs a global lock (Redis) so two
+// sends never race for the same nonce. A tx that doesn't confirm within TX_WAIT throws with err.txHash set: it may
+// still land, so the caller records it and never sends a second one blindly (the next run reads the onchain status).
+let relayerLock = null; const setRelayerLock = fn => { relayerLock = fn; };
+const TX_WAIT = 40000;
 async function send(calls) {
-  const tx = await (await r()).execute(calls);
-  const rec = await (await p()).waitForTransaction(tx.transaction_hash);
-  if (rec.execution_status && rec.execution_status !== 'SUCCEEDED') throw new Error('reverted: ' + (rec.revert_reason || '').slice(0, 200));
-  return { tx: tx.transaction_hash, rec };
+  const run = async () => {
+    const tx = await (await r()).execute(calls), h = tx.transaction_hash;
+    let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('tx sent, not confirmed yet: ' + h), { txHash: h })), TX_WAIT); });
+    const rec = await Promise.race([(await p()).waitForTransaction(h, { retryInterval: 2000 }), late]).finally(() => clearTimeout(timer));
+    if (rec.execution_status && rec.execution_status !== 'SUCCEEDED') throw Object.assign(new Error('reverted: ' + (rec.revert_reason || '').slice(0, 200)), { txHash: h, reverted: true });
+    return { tx: h, rec };
+  };
+  return relayerLock ? relayerLock(run) : run();
 }
+// short-lived read cache (per server instance): a page polled by 12 players must not cost 12× the RPC calls
+const memo = new Map();
+const cached = async (key, ms, fn) => { const c = memo.get(key); if (c && Date.now() - c.t < ms) return c.v; const v = await fn(); memo.set(key, { t: Date.now(), v }); if (memo.size > 500) memo.delete(memo.keys().next().value); return v; };
+/** a string cut to at most n UTF-8 bytes without splitting a character (the contract's title limit is in bytes) */
+const trimBytes = (s, n) => { let out = ''; for (const ch of String(s)) { if (Buffer.byteLength(out + ch) > n) break; out += ch; } return out; };
 
 const shortStr = s => '0x' + Buffer.from(String(s)).toString('hex');
 /** Cairo ByteArray from a string: [full 31-byte words…], pending word, pending length */
@@ -83,7 +97,7 @@ function readByteArray(felts) {
 /** create_event onchain; returns { id, tx }. fee in token base units (wei). race: { title, map, mode: 'race'|'arena', length, creator } */
 async function createEvent(feeWei, maxPlayers, startMs, race) {
   const { CallData, cairo, hash } = await sn();
-  const calldata = [...CallData.compile([TOKEN, cairo.uint256(BigInt(feeWei)), maxPlayers, Math.floor(startMs / 1000)]), ...byteArray(String(race.title).slice(0, 64)), shortStr(race.map), race.mode === 'arena' ? '1' : '0', String(race.length), race.creator];
+  const calldata = [...CallData.compile([TOKEN, cairo.uint256(BigInt(feeWei)), maxPlayers, Math.floor(startMs / 1000)]), ...byteArray(trimBytes(race.title, 64) || 'Tournament'), shortStr(race.map), race.mode === 'arena' ? '1' : '0', String(race.length), race.creator];
   const { tx, rec } = await send([{ contractAddress: T, entrypoint: 'create_event', calldata }]);
   const sel = BigInt(hash.getSelectorFromName('EventCreated'));
   const ev = (rec.events || []).find(e => BigInt(e.from_address) === BigInt(T) && BigInt(e.keys?.[0] || 0) === sel);
@@ -92,8 +106,8 @@ async function createEvent(feeWei, maxPlayers, startMs, race) {
 }
 
 /** { players, pool (wei string), status } of an onchain event */
-async function eventInfo(id) {
-  const v = await view(T, 'event', [id]);
+async function eventInfo(id, { fresh = false } = {}) {
+  const v = fresh ? await view(T, 'event', [id]) : await cached('ev:' + id, 5000, () => view(T, 'event', [id]));
   // EventInfo: token, fee.low, fee.high, max_players, start_time, players, pool.low, pool.high, status (enum index)
   return { players: Number(v[5]), pool: String(v[6] + (v[7] << 128n)), status: ['none', 'open', 'settled', 'cancelled'][Number(v[8])] || 'none' };
 }
@@ -111,12 +125,12 @@ async function settle(id, ranking, times, logs) {
 
 /** Every onchain event this wallet joined, newest first, read from the contract (nothing here expires):
  *  { id, status, fee, pool, players, start, refunded, refundable, won, place } */
+// Errors are thrown, never read as "not joined": a missing refund button is worse than a retry.
 async function myEvents(wallet, limit = 150) {
   const { hash } = await sn();
-  const count = Number((await view(T, 'event_count'))[0]), ids = [];
-  for (let id = count; id >= 1 && ids.length < limit; id--) ids.push(id);
-  const joined = await Promise.all(ids.map(id => hasJoined(id, wallet).catch(() => false)));
-  const mine = ids.filter((_, i) => joined[i]);
+  // the contract's Joined events keyed by this player (keys: selector, event id, player): one paged query, not one
+  // has_joined call per event ever made
+  const mine = [...new Set((await logsOf('Joined', [[], [hex(wallet)]])).map(e => Number(BigInt(e.keys[1]))))].sort((a, b) => b - a).slice(0, limit);
   // winnings: the contract's Paid events (keys: selector, event id, player)
   const won = {};
   try {
@@ -153,8 +167,9 @@ async function logsOf(name, keys = []) {
 }
 
 /** wallets registered (paid) for an event, in join order, from its Joined events */
-async function entrants(id) {
-  return (await logsOf('Joined', [['0x' + BigInt(id).toString(16)]])).map(e => hex(BigInt(e.keys[2])));
+async function entrants(id, { fresh = false } = {}) {
+  const get = async () => (await logsOf('Joined', [['0x' + BigInt(id).toString(16)]])).map(e => hex(BigInt(e.keys[2])));
+  return fresh ? get() : cached('ent:' + id, 5000, get);
 }
 
 /** Every finished paid tournament, newest first, from the contract alone:
@@ -188,7 +203,7 @@ async function cancel(id) { return (await send([{ contractAddress: T, entrypoint
  *  tokens only ever go to the players themselves). Batches of 20. Returns the tx hashes; [] on v2. */
 async function refundAll(id) {
   if (V < 3) return [];
-  const players = await entrants(id), txs = [];
+  const players = await entrants(id, { fresh: true }), txs = [];
   for (let i = 0; i < players.length; i += 20) { const b = players.slice(i, i + 20); txs.push((await send([{ contractAddress: T, entrypoint: 'refund_many', calldata: [id, b.length, ...b] }])).tx); }
   return txs;
 }
@@ -208,4 +223,4 @@ const joinCalls = async (id, feeWei) => { const { CallData, cairo, num } = await
   { contract_address: T, entry_point: 'join', calldata: [num.toHex(id)] },
 ]; };
 
-module.exports = { enabled, paidOpen, V, SYMBOL, DECIMALS, FEES, MAX_FEE, MAX_POOL, units, refundAll, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };
+module.exports = { setRelayerLock, enabled, paidOpen, V, SYMBOL, DECIMALS, FEES, MAX_FEE, MAX_POOL, units, refundAll, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };

@@ -134,13 +134,14 @@ async function refundBoth(chainId, label) {
   do { vb = await call('GET', '?id=' + B, null, 1); if (!vb.j.chain.cancelTx) await sleep(10000); } while (!vb.j.chain.cancelTx && ++tries < 6);
   check(vb.j.status === 'cancelled' && vb.j.chain.status === 'cancelled', `B: cancelled onchain  ${VOY}${vb.j.chain.cancelTx}`);
   const relayerGasB = vb.j.chain.cancelTx ? await gasOf(vb.j.chain.cancelTx) : 0n;
+  if (CH.V >= 3) check(vb.j.chain.refundTxs?.length > 0, `B: v3 pushed the refunds itself (refund_many)  ${(vb.j.chain.refundTxs || []).map(t => VOY + t).join(' ')}${vb.j.chain.refundError ? '  error: ' + vb.j.chain.refundError : ''}`);
   await refundBoth(b.j.chain.id, 'B');
 
   // money: each wallet paid 2 × 0.01 (A and B), got B back; A paid 70% / 30% of 0.02. Wallet 1 is also the relayer:
   // it paid the create / settle / cancel / kart-mint gas, which the receipts account for.
   const after = [await bal(P[0].address), await bal(P[1].address)];
   const fee = 10n ** 16n, pool = 2n * fee, prize = [pool - pool * 30n / 100n, pool * 30n / 100n];
-  const relayerTx = [a.j.chain.tx, b.j.chain.tx, v.j.chain.kart?.tx].filter(Boolean);
+  const relayerTx = [a.j.chain.tx, b.j.chain.tx, v.j.chain.kart?.tx, ...(vb.j.chain.refundTxs || [])].filter(Boolean); // v3: refund_many paid by the relayer
   let relayerGas = relayerGasA + relayerGasB; for (const t of relayerTx) relayerGas += await gasOf(t);
   for (const i of [0, 1]) {
     const won = i === winner ? prize[0] : prize[1], gas = spent[i] - g0[i] + (i === 0 ? relayerGas : 0n);

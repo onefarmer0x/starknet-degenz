@@ -14,7 +14,7 @@
 //   KART_MAX_FEE, KART_MAX_POOL      caps in whole tokens (18 decimals). Mainnet plan: 500000 and 6000000
 //                                    $DEGENZ (fees 50,000 / 150,000 / 500,000; 12 players at 500K = 6M)
 //   KART_TOKEN                       optional; mainnet default $DEGENZ, Sepolia default STRK
-//   KART_RPC                         optional node URL
+//   KART_RPC                         node URL (RPC 0.9+); required for mainnet
 // The deployer key is only read from the environment and only used to sign the two transactions. Nothing secret is
 // printed. The result is written to tools/kart-<network>-v3.json (public addresses only).
 const fs = require('fs'), path = require('path');
@@ -25,7 +25,8 @@ const cmd = process.argv[2], yes = process.argv.includes('--yes');
 const fail = m => { console.error(m); process.exit(1); };
 if (!['check', 'deploy'].includes(cmd) || !['mainnet', 'sepolia'].includes(net)) fail('Usage: node tools/kart-mainnet-deploy.js check|deploy --network mainnet|sepolia [--yes]');
 const E = process.env;
-const RPC = E.KART_RPC || (net === 'mainnet' ? 'https://api.zan.top/public/starknet-mainnet' : 'https://starknet-sepolia-rpc.publicnode.com');
+const RPC = E.KART_RPC || (net === 'mainnet' ? null : 'https://starknet-sepolia-rpc.publicnode.com');
+if (!RPC) fail('Set KART_RPC to your mainnet node (RPC 0.9+, e.g. an Alchemy v0_9 URL). Public mainnet nodes rate-limit after a few calls.');
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const DEGENZ = '0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100';
 const TOKEN = E.KART_TOKEN || (net === 'mainnet' ? DEGENZ : STRK);

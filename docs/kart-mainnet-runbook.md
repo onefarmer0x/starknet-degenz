@@ -8,23 +8,27 @@ money is yours: you run it from your own machine and wallet.
 - **Legal.** Paid entry plus a prize pool is a skill contest in some places and gambling in others. A pool paid in
   the project's own token adds securities, money-transmission and KYC questions. Get counsel's sign-off first.
   Paid play stays on Sepolia until then.
-- **Contract review.** v3 (`contracts/degenz_kart/src/tournaments.cairo`) has not been compiled yet: Windows Smart
-  App Control blocks `scarb` on the dev machine. It must pass the `cairo` GitHub Action (step 1) before anything
-  else, and ideally an outside review, since it holds player funds.
+- **Contract review.** v3 (`contracts/degenz_kart/src/tournaments.cairo`) compiles and passes all its tests in the `cairo`
+  GitHub Action (branch `kart-v3-mainnet`, 2026-12-08). An independent review found the escrow sound
+  (`kart-mainnet-expert-review.md` in the session notes); its server findings are fixed. An outside audit is still
+  wise before large pools.
 - **$DEGENZ.** Mainnet token `0x049092ff7929ee84fec51b8f1658cea5083d6c83dbc18d7b106d8c7d2389b100` (symbol
   DEGENZ, 18 decimals, 1,000,000,000 supply; checked onchain on 2026-12-08). It is a launchpad token. Before
   launch, check with one tiny real `approve + join` that `transfer_from` moves the exact amount.
   Read from its ABI on 2026-12-08: standard `transfer` / `transfer_from` / `approve` (both snake_case and camelCase,
   returning bool); no tax or blocklist entrypoints. It has launch limits (max wallet 2% = 20,000,000, max tx 2.2%).
-  Its restriction window ended at block 16,480,693, long before now (about block 19,178,000). Even if the limits
-  still applied, keep `KART_MAX_POOL` far below 20,000,000, which the caps below do.
+  Its restriction window ended at block 16,480,693 (now about 19,178,000). **Checked 2026-12-08:** a simulated
+  21,000,000 transfer to a fresh wallet succeeds (the deployer itself holds 21.4M), so the max-wallet limit is not
+  enforced. The escrow can hold any total, and single transfers stay at or under one pool (≤ 6M), far below max-tx.
+  If the token owner ever re-enables limits, a settle or `refund_many` that would break one reverts as a whole;
+  players then `claim_refund` after the 7-day expiry. No funds are lost.
 
 ## 1. Build and test the contract (CI)
 
-1. Commit `contracts/degenz_kart/` and `.github/workflows/cairo.yml`, then push.
-2. In GitHub → Actions → **cairo**, the `degenz_kart` job must pass `scarb test`. That covers the existing tests
-   plus the v3 ones: operator role, caps, pause, `refund_many`.
-3. Download the `degenz_kart-classes` artifact. Unzip it into `contracts/degenz_kart/target/dev/`.
+1. Done: pushed on branch `kart-v3-mainnet`; the **cairo** Action passes `scarb test` (existing tests plus the v3
+   ones: operator role, caps, pause, `refund_many`) and `scarb build`.
+2. Download the `degenz_kart-classes` artifact from that run **while signed in to GitHub** (don't take it from a
+   mirror for mainnet). Unzip it into `contracts/degenz_kart/target/dev/`.
 
 ## 2. Rehearse the v3 deploy on Sepolia
 
@@ -42,7 +46,9 @@ node tools/kart-mainnet-deploy.js deploy --network sepolia --yes
 Use this script, not `tools/kart-sepolia.js deploy` or the README's older Sepolia steps: those pass the v2
 2-argument constructor and fail against a v3 build.
 
-Then point a local `.env` at it (`KART_TOURNAMENTS`, `KART_CONTRACT_V=3`) and run `node tools/kart-rehearsal.js`.
+Then, with `KART_TOURNAMENTS` (the new address) and `KART_CONTRACT_V=3` set in the terminal, run
+`node tools/kart-v3-checks.js` (caps, roles, pause) and `node tools/kart-rehearsal.js` (pay, race, settle, cancel with
+pushed refunds).
 
 ## 3. Keys and accounts for mainnet (all new, all yours)
 
@@ -111,11 +117,19 @@ events then take at most 4 players). Raise the caps later with `set_token_cap` f
 | `KART_SIGNER_KEY` | new, from step 3 |
 | `KART_RESULT_KEY` | new, from step 3 |
 | `KART_RELAYER_ADDRESS` / `KART_RELAYER_KEY` | the new relayer |
-| `KART_RPC` | **required on mainnet** (the server stays off without it): a paid mainnet node (Alchemy, Infura, Blast). The public publicnode mainnet endpoint failed every call on 2026-12-08. |
+| `KART_RPC` | **required on mainnet** (the server stays off without it). Must speak **RPC 0.9+** (e.g. an Alchemy `…/starknet/version/rpc/v0_9/…` URL): starknet.js 11 needs it. Use a **separate Alchemy app** from the portfolio's `STARKNET_RPC`. A 12-player event peaks around 12 calls/s, at the free tier's limit, so switch that account to pay-as-you-go (≈ $0.15 per tournament). |
 | `KART_KARTS` | optional (kart NFTs) |
 | `KART_PAID_CREATORS` | **required on mainnet**: comma-separated wallets allowed to create paid events (yours). The relayer pays gas for every create, settle and mint, so an open create button could drain it. Free events stay open to everyone. |
 | `KART_PAID` | leave unset to run; `off` = kill switch |
-| `CRON_SECRET` | protects the sweep endpoint. **Note:** `vercel.json` has no `crons` entry, so today the settle/refund sweep runs only when someone loads the events list or an event page. Before mainnet, add a Vercel cron (e.g. every 5 min) that calls the sweep, or settlements wait for the next visitor. |
+| `CRON_SECRET` | a long random value. Protects the sweep endpoint (`/api/events?cron=1`). |
+
+### The settlement sweep (required)
+
+Settles, cancels and refunds run in a "sweep". Page loads trigger it, but a quiet night has no page loads, and a Vercel
+Hobby cron only runs daily. `.github/workflows/kart-sweep.yml` calls it every 5 minutes once it is on the default branch:
+in GitHub → Settings → Secrets and variables → Actions, add the secret `CRON_SECRET` (same value as Vercel) and the
+variable `KART_SWEEP_URL` = `https://www.starknetdegenz.fun`. (Alternative: cron-job.org calling the same URL with
+the header `Authorization: Bearer <CRON_SECRET>`.) Each call handles up to 2 due events.
 
 - Leave **`KART_SIGNER_KEY` out of Preview and Development**: those keep using Sepolia.
 - Once production points at mainnet, events made on the Sepolia contract are left alone. The server only touches
@@ -126,6 +140,18 @@ events then take at most 4 players). Raise the caps later with `set_token_cap` f
 1. Create one 50K event with 2 of your own wallets. Pay, race, and check the payout on Voyager.
 2. Create one more and let it cancel (min players not met). Check that the refunds are pushed automatically.
 3. Then announce.
+
+## Watching it
+
+- **Relayer gas:** check the relayer's STRK weekly (`node tools/kart-admin.js status`); top it up below ~5 STRK. Every
+  create, settle, cancel, refund push and kart mint costs it gas.
+- **Errors:** Vercel logs lines `{"ev":"kart-settle-error",…}` when a settle or cancel fails. Set a log alert on
+  `kart-settle-error` (Vercel → Logs) or check after each event.
+- **An event that was never settled:** after 7 days from its start the contract only refunds. The sweep then pushes
+  the refunds itself (v3). If a push fails (one recipient's transfer reverts the whole `refund_many` batch), each
+  player can still press *Claim* under "Mine" (`claim_refund`).
+- **Ownership:** the contract exposes OpenZeppelin's `renounce_ownership`. Never call it: with no owner nobody can
+  unpause, rotate the signer or change caps (funds stay safe through expiry and refunds).
 
 ## Kill switch
 

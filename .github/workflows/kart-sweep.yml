@@ -1,0 +1,24 @@
+# Settles, cancels and refunds paid Degenz Kart tournaments that are due, even when nobody opens a page.
+# Vercel Hobby crons run once a day, so the sweep is called from here every 5 minutes instead (GitHub may delay a
+# scheduled run by a few minutes; each call handles up to 2 events). Scheduled workflows only run on the default branch.
+# Setup (once): repo Settings → Secrets and variables → Actions:
+#   secret   CRON_SECRET      the same value as CRON_SECRET in Vercel
+#   variable KART_SWEEP_URL   https://www.starknetdegenz.fun
+# Without both it does nothing.
+name: kart-sweep
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: sweep due tournaments
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE: ${{ vars.KART_SWEEP_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ] || [ -z "$SITE" ]; then echo "CRON_SECRET or KART_SWEEP_URL not set: nothing to do"; exit 0; fi
+          curl -fsS -m 75 -H "Authorization: Bearer $CRON_SECRET" "$SITE/api/events?cron=1"

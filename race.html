@@ -3752,8 +3752,11 @@ function evSelfReport() {
   const n = net, me = karts[meIdx]; if (!n?.event || !me) return;
   let run = null; try { run = window.__kartRunLog?.() || null; } catch {} // replayed by the server (kart-sim.js), which then sets the time
   if (window.__kartAttempt) window.__kartAttempt.used = true;
-  evPost({ report: n.event, code: n.code, slot: meIdx, name: me.label || myName(), finished: !!me.finished, time: me.finishTime || 0, kills: me.kills || 0, run })
-    .then(({ j }) => { if (j?.verified === false && j.reason) logEvent('⚠️ Run not counted: ' + j.reason); })
+  const body = { report: n.event, code: n.code, slot: meIdx, name: me.label || myName(), finished: !!me.finished, time: me.finishTime || 0, kills: me.kills || 0, run };
+  // the server answers 503 when the chain can't be read: retry with backoff (2 s … 30 s, ~3 min), the run is kept
+  const send = (i = 0) => evPost(body).catch(() => ({ status: 0, j: null })).then(r => (r.status === 0 || r.status >= 500) && i < 8 ? new Promise(ok => setTimeout(ok, Math.min(30000, 2000 * 2 ** i))).then(() => send(i + 1)) : r);
+  send()
+    .then(({ status, j }) => { if (j?.verified === false && j.reason) logEvent('⚠️ Run not counted: ' + j.reason); else if (status === 0 || status >= 500) logEvent('⚠️ Your result could not be sent. Check your connection.'); })
     .finally(() => { if (net === n) evAttempt(n.event); }); // the spent token can't start the next race in this room: fetch a fresh one now
 }
 function evShareX(e) {

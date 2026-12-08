@@ -3,12 +3,14 @@
 Phase 0 of `docs/onchain-time-trials-plan.md`: money and ownership onchain, no physics change. Cairo 2.11.4,
 OpenZeppelin 2.0.0 (same pins as `contracts/degenz_badges`).
 
-**Compiled and tested locally (`scarb test`, 41 tests). Never deployed. Deploy on Sepolia first.**
+**v3 compiles and passes all tests in the `cairo` GitHub Action (2026-12-08). v2 runs on Sepolia; v3 is not deployed
+anywhere yet.** For deploys use `tools/kart-mainnet-deploy.js` (`--network sepolia` or `mainnet`), not the older v2 steps at
+the end of this file.
 
 ## DegenzTournaments (`src/tournaments.cairo`)
 
-> **v3 (2026-12-08). Not compiled yet:** Smart App Control blocks scarb on the dev machine. The `cairo` GitHub
-> Action builds and tests it. v3 adds roles, caps and a kill switch, for mainnet.
+> **v3 (2026-12-08):** built and tested by the `cairo` GitHub Action (Smart App Control blocks scarb on the dev
+> machine). v3 adds roles, caps and a kill switch, for mainnet. The v2 table below describes the older contract.
 >
 > - **Constructor:** `(owner, operator, result_signer, token, max_fee, max_pool)`.
 > - **owner** (your safe wallet): `set_result_signer`, `set_operator`, `set_token_cap`, `unpause`, plus everything
@@ -76,7 +78,9 @@ test key.
   reject the site's 6.24 transactions. Declaring is expensive (~18 + ~29 STRK real, and the wallet must
   hold the max fee), so declare with a tight fee cap.
 
-## Deploy on Sepolia
+## Deploy on Sepolia (v2, historical)
+
+These steps are for the v2 constructor and fail against a v3 build. For v3 see `docs/kart-mainnet-runbook.md`.
 
 1. `node tools/kart-result-sign.js --key` writes `KART_RESULT_KEY` to `.env` and prints the public key.
    Put the same private value in Vercel's environment variables later, for the server that signs results.
