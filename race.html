@@ -559,6 +559,7 @@ html .maps-head b { font-size: 22px; }
     <button class="btn red round close" data-close type="button" aria-label="Close">✕</button>
     <h2 class="t" id="garageTitle">Pick your driver</h2>
     <div class="field"><label class="lbl" for="cfgName">Your racing name</label><input class="input" id="cfgName" maxlength="14" placeholder="Wolf" autocomplete="off"></div>
+    <div class="field"><span class="lbl">Kart body <b class="rv">looks only</b></span><div class="seg trails" id="bodySeg"></div></div>
     <div class="roster" id="roster" role="group" aria-label="Drivers"></div>
     <div class="panel dark addbox" id="addbox" hidden>
       <span class="lbl">Add a Starknet memecoin</span>
@@ -2080,8 +2081,15 @@ treadTex.wrapS = THREE.RepeatWrapping;
 const headlampM = new THREE.MeshBasicMaterial({ color: 0xfff6c8 });
 const tireM = toon(0xffffff, { map: treadTex }), metalM = toon(0xd9dde4), darkM = toon(0x3a3a46);
 const flameM = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+// kart bodies: looks only (physics never reads them). Every player picks one in the Driver screen; bots get one per driver.
+const KART_BODIES = [
+  { id: 'classic', icon: '🏎️', name: 'Classic' }, { id: 'buggy', icon: '🏜️', name: 'Buggy' },
+  { id: 'sled', icon: '🚀', name: 'Rocket sled' }, { id: 'truck', icon: '🛻', name: 'Monster' },
+];
+const BOT_BODY = { degenz: 'classic', slay: 'sled', brother: 'truck', launchy: 'sled', schizodio: 'buggy', alf: 'buggy' };
 function buildKart(r, label, mine) {
   const k = new THREE.Group();
+  const body = KART_BODIES.some(b => b.id === r.body) ? r.body : (BOT_BODY[r.id] && !mine ? BOT_BODY[r.id] : 'classic');
   const bodyM = toon(r.color), accM = toon(r.accent);
   const tub = outlined(new THREE.Mesh(KART.tub, bodyM), 1.04); tub.position.y = 0.75; k.add(tub);
   for (const sx of [-1, 1]) { const p = outlined(new THREE.Mesh(KART.pod, accM), 1.08); p.position.set(sx * 2.45, 1.05, -0.1); k.add(p); }
@@ -2089,7 +2097,7 @@ function buildKart(r, label, mine) {
   const rb = outlined(new THREE.Mesh(KART.bumper, darkM), 1.1); rb.position.set(0, 1.0, -3.65); k.add(rb);
   const seat = outlined(new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.0, 0.7), darkM)); seat.position.set(0, 2.6, -1.9); seat.rotation.x = -0.15; k.add(seat);
   const spoiler = outlined(new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.28, 1.3), accM)); spoiler.position.set(0, 3.25, -3.25); spoiler.rotation.x = 0.12; k.add(spoiler);
-  for (const sx of [-1, 1]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.3, 0.5), metalM); st.position.set(sx * 1.5, 2.55, -3.25); k.add(st); }
+  const stays = []; for (const sx of [-1, 1]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.3, 0.5), metalM); st.position.set(sx * 1.5, 2.55, -3.25); k.add(st); stays.push(st); }
   // driver: a body in the kart's colours under the big sticker head, hands on the wheel
   const torso = outlined(new THREE.Mesh(KART.torso, accM), 1.07); torso.position.set(0, 3.0, -0.9); k.add(torso);
   const wheelR = new THREE.Mesh(KART.wheelRing, darkM); wheelR.position.set(0, 3.1, 0.75); wheelR.rotation.x = -0.6; k.add(wheelR);
@@ -2099,9 +2107,9 @@ function buildKart(r, label, mine) {
     const w = outlined(new THREE.Mesh(KART.wheel, tireM), 1.07); w.position.set(x, 1.05, z); if (!front) w.scale.set(1.12, 1.12, 1.12);
     const h = new THREE.Mesh(KART.hub, metalM); w.add(h); k.add(w); wheels.push(w);
   }
-  const exhausts = [];
+  const exhausts = [], pipes = [];
   for (const sx of [-0.7, 0.7]) {
-    const e = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 1.1, 10), metalM); e.rotation.x = Math.PI / 2 - 0.25; e.position.set(sx, 1.7, -3.7); k.add(e);
+    const e = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 1.1, 10), metalM); e.rotation.x = Math.PI / 2 - 0.25; e.position.set(sx, 1.7, -3.7); k.add(e); pipes.push(e);
     const f = new THREE.Mesh(KART.flame, flameM.clone()); f.position.set(sx, 1.85, -4.2); f.visible = false; k.add(f); exhausts.push(f);
   }
   const gun = new THREE.Group(); gun.position.set(0, 2.5, 2.4); k.add(gun);
@@ -2119,11 +2127,41 @@ function buildKart(r, label, mine) {
   // extra detail: racing stripes, front wing with end plates, roll bar, side pipes, a nose plate with the logo
   for (const sx of [-0.55, 0.55]) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 6.2), accM); s.position.set(sx, 2.23, 0.6); k.add(s); }
   const fw = outlined(new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.22, 1.1), accM), 1.08); fw.position.set(0, 0.62, 5.25); k.add(fw);
-  for (const sx of [-2.9, 2.9]) { const ep = outlined(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.9, 1.3), darkM), 1.1); ep.position.set(sx, 0.85, 5.25); k.add(ep); }
+  const plates = []; for (const sx of [-2.9, 2.9]) { const ep = outlined(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.9, 1.3), darkM), 1.1); ep.position.set(sx, 0.85, 5.25); k.add(ep); plates.push(ep); }
   const roll = outlined(new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.17, 6, 18, Math.PI), metalM), 1.12); roll.position.set(0, 2.9, -2.45); k.add(roll);
   for (const sx of [-1.95, 1.95]) { const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 3.2, 10), metalM); pipe.rotation.x = Math.PI / 2; pipe.position.set(sx, 0.55, -1.2); k.add(pipe); }
   for (const sx of [-2.1, 2.1]) { const hl = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.25), headlampM); hl.position.set(sx, 0.95, 5.85); k.add(hl); }
   const nose = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 1.25), logoM); nose.position.set(0, 1.95, 3.55); nose.rotation.x = -0.75; k.add(nose);
+  // body styles: reshape the classic kart (bigger or smaller wheels, ride height, extra parts)
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, ol = 1.08) => { const m = ol ? outlined(new THREE.Mesh(geo, mat), ol) : new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); k.add(m); return m; };
+  const wheelSize = (sc, wide) => wheels.forEach((w, i) => { const f = i < 2 ? sc : sc * 1.12; w.scale.setScalar(f); w.position.x *= wide; w.position.y = 1.05 * f; });
+  let lift = 0;
+  if (body === 'buggy') {
+    fw.visible = spoiler.visible = false; plates.concat(stays).forEach(m => { m.visible = false; });
+    wheelSize(1.35, 1.12); lift = 0.55;
+    const barM = toon(0x2b2833);
+    for (const [x, z] of [[-1.9, 1.2], [1.9, 1.2], [-1.9, -2.6], [1.9, -2.6]]) add(new THREE.CylinderGeometry(0.16, 0.16, 3.4, 8), barM, x, 3.6, z, 0, 0, 0, 0);
+    for (const z of [1.2, -2.6]) add(new THREE.CylinderGeometry(0.16, 0.16, 3.8, 8), barM, 0, 5.3, z, 0, 0, Math.PI / 2, 0);
+    for (const x of [-1.9, 1.9]) add(new THREE.CylinderGeometry(0.16, 0.16, 3.8, 8), barM, x, 5.3, -0.7, Math.PI / 2, 0, 0, 0);
+    add(new THREE.BoxGeometry(4.2, 0.3, 1.6), metalM, 0, 0.75, 4.9, -0.35);
+    for (const sx of [-1.1, 1.1]) add(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 12), headlampM, sx, 5.6, 1.25, Math.PI / 2, 0, 0, 0);
+  } else if (body === 'sled') {
+    fw.visible = false; plates.forEach(m => { m.visible = false; });
+    wheelSize(0.75, 0.96); lift = -0.3;
+    add(new THREE.ConeGeometry(1.25, 3.4, 14), accM, 0, 1.25, 6.1, Math.PI / 2);
+    for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.22, 2.2, 1.8), accM, sx * 2.35, 2.6, -3.3, 0.35);
+    pipes.forEach(e => { e.scale.set(1.9, 1.5, 1.9); }); exhausts.forEach(f => { f.scale.set(1.8, 1.8, 2.2); });
+    add(new THREE.TorusGeometry(0.85, 0.12, 6, 18), metalM, 0, 2.1, -3.9, 0, 0, 0, 0);
+  } else if (body === 'truck') {
+    fw.visible = false; plates.forEach(m => { m.visible = false; });
+    wheelSize(1.8, 1.32); lift = 1.75;
+    add(new THREE.BoxGeometry(5.4, 1.2, 8.4), bodyM, 0, 1.7, 0.4, 0, 0, 0, 1.04);
+    for (const z of [4.8, -3.9]) add(new THREE.BoxGeometry(5.8, 0.6, 0.6), darkM, 0, 1.4, z);
+    for (const sx of [-1.3, 1.3]) add(new THREE.CylinderGeometry(0.3, 0.3, 2.6, 10), metalM, sx, 3.6, -2.9, 0, 0, 0, 0);
+    for (const sx of [-1.5, -0.5, 0.5, 1.5]) add(new THREE.BoxGeometry(0.7, 0.4, 0.4), headlampM, sx, 3.75, 1.7, 0, 0, 0, 0);
+  }
+  if (lift) k.children.forEach(c => { if (!wheels.includes(c) && c !== blob && !sparks.includes(c)) c.position.y += lift; });
+  if (body === 'truck') { const sus = toon(0x2b2833); wheels.forEach(w => add(new THREE.CylinderGeometry(0.22, 0.22, 2.4, 8), sus, w.position.x * 0.7, w.position.y + 0.9, w.position.z, 0, 0, Math.sign(w.position.x) * 0.9, 0)); }
   // everything except wheels, sparks and the ground shadow rides on a sprung chassis that leans and pitches
   const chassis = new THREE.Group();
   [...k.children].forEach(c => { if (!wheels.includes(c) && c !== blob && !sparks.includes(c)) chassis.add(c); });
@@ -2210,7 +2248,13 @@ function trailFx(dt) {
     if (moved > 18 && moved < 400 && (k.trailT = (k.trailT || 0) - dt) <= 0) { k.trailT = 0.035; puff(k, (Math.random() - 0.5) * 2.4, -3.4, k.trail.cols[(Math.random() * k.trail.cols.length) | 0], 0.75); }
   }
 }
+function renderBodies() {
+  const seg = $('bodySeg'); if (!seg) return;
+  seg.innerHTML = KART_BODIES.map(b => `<button type="button" data-body="${b.id}" aria-pressed="${myBody() === b.id}">${b.icon} ${b.name}</button>`).join('');
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-body]'); if (!b) return; cfg.body = b.dataset.body; saveCfg(); renderBodies(); syncMeToRoom(); });
 function renderTrails() {
+  renderBodies();
   const seg = $('trailSeg'); if (!seg) return;
   seg.innerHTML = TRAILS.map(t => { const ok = trailOk(t), badge = t.need && ({ howl: 'First Howl', streak7: '7-day streak', wolf: 'Wolf badge', kindling: 'a burn', combo: '10× combo', streak30: '30-day streak', leader: 'Pack Leader' })[t.need];
     return `<button type="button" data-trail="${t.id}" aria-pressed="${(cfg.trail || 'none') === t.id}" ${ok ? '' : 'disabled'} title="${ok ? t.name : 'Unlock with ' + badge}">${t.icon} ${t.name}${ok ? '' : `<small>🔒 ${badge}</small>`}</button>`; }).join('');
@@ -3263,7 +3307,9 @@ function playerUse(k) {
 const ROOM_PREFIX = 'degenzkart-v1-';
 const WCODE = ['', 'rocket', 'gun', 'mine', 'homing', 'boost', 'shotgun', 'shield', 'flamer', 'frost', 'laser', 'barrage', 'nuke'], ICODE = ['', 'pump', 'rug', 'dump', 'fud', 'moon', 'whale'], PCODE = ['rocket', 'bullet', 'homing', 'dump', 'flame', 'frost', 'laser', 'barrage'];
 const PSPEED = { rocket: 150, bullet: 260, homing: 115, dump: 110, flame: 95, frost: 150, laser: 520, barrage: 150 };
-const pubDriver = d => ({ id: d.id, name: d.name, coin: d.coin, img: d.img, color: d.color, accent: d.accent, spd: d.spd, acc: d.acc, hnd: d.hnd });
+const pubDriver = d => ({ id: d.id, name: d.name, coin: d.coin, img: d.img, color: d.color, accent: d.accent, spd: d.spd, acc: d.acc, hnd: d.hnd, body: d.body });
+const myBody = () => KART_BODIES.some(b => b.id === cfg.body) ? cfg.body : 'classic';
+const myPub = () => pubDriver({ ...driverOf(cfg.driver), body: myBody() });
 const myName = () => (cfg.name || 'Player').toUpperCase().replace(/[^\w .-]/g, '').slice(0, 14) || 'PLAYER';
 function genCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += A[Math.random() * A.length | 0]; return s; }
 const roomUrl = code => `${location.origin}${location.pathname}?room=${code}`;
@@ -3287,7 +3333,7 @@ function createRoom(pub = false) {
   window.dzTrack?.('Room created', { public: pub ? 'yes' : 'no' });
   leaveNet(true);
   const code = genCode();
-  net = { host: true, code, conns: [], players: [{ id: 'host', name: myName(), driver: pubDriver(driverOf(cfg.driver)) }], events: [], ready: false, pub, target: cfg.target || 4, autoAt: 0 };
+  net = { host: true, code, conns: [], players: [{ id: 'host', name: myName(), driver: myPub() }], events: [], ready: false, pub, target: cfg.target || 4, autoAt: 0 };
   net.send = () => {};
   const peer = new Peer(ROOM_PREFIX + code, peerOpts());
   net.peer = peer;
@@ -3457,10 +3503,22 @@ async function evEnter(id, again) {
   try { evCur = await evGet(id); } catch (e) { evBusy = false; toast(e.message); return; }
   if (evCur.status !== 'open') { evOpen(id); return; }
   if (!again) evTries = 0;
+  if (evCur.chain && !evCur.chain.paid) { evBusy = false; toast('Pay the entry with your signed-in wallet to race this one.'); evOpen(id); return; }
   cfg.map = evCur.map; cfg.mode = evCur.mode; cfg.laps = evCur.laps; cfg.mins = evCur.mins; // this match only (not saved)
-  if (evCur.room) { joinRoom(evCur.room.code); if (net) net.event = id; show('scrJoin'); $('joinStatus').textContent = 'Joining the tournament room…'; }
+  evAttempt(id);
+  if (evCur.room?.code) { joinRoom(evCur.room.code); if (net) net.event = id; show('scrJoin'); $('joinStatus').textContent = 'Joining the tournament room…'; }
   else { createRoom(true); net.event = id; net.target = evCur.players; renderRoom(); }
   window.dzTrack?.('Tournament joined', { players: evCur.players });
+}
+// the server's ranked attempt for this event ({ token, seed }): the run log carries the token, the seed nudges the start.
+// Fetched on the way into the room; a fresh one is fetched if the one we hold was used or is about to expire.
+async function evAttempt(id) {
+  if (evCur?.mode !== 'race') { window.__kartAttempt = null; return; }
+  const a = window.__kartAttempt; if (a?.token?.e === id && !a.used && Date.now() - a.token.t < 30 * 60000) return;
+  window.__kartAttempt = null;
+  const { ok, j } = await evPost({ attempt: id }).catch(() => ({ j: {} }));
+  if (ok && j?.token) window.__kartAttempt = { token: j.token, seed: j.seed };
+  else if (j?.error) toast(j.error);
 }
 function evRetry(id) { if (++evTries > 6) { toast('Could not reach the tournament room. Try again in a moment.'); evOpen(id); return; } setTimeout(() => evEnter(id, true), 5000); }
 async function evHeartbeat() {
@@ -3478,7 +3536,9 @@ function evReport(order) {
 function evSelfReport() {
   const n = net, me = karts[meIdx]; if (!n?.event || !me) return;
   let run = null; try { run = window.__kartRunLog?.() || null; } catch {} // replayed by the server (kart-sim.js), which then sets the time
-  evPost({ report: n.event, code: n.code, slot: meIdx, finished: !!me.finished, time: me.finishTime || 0, kills: me.kills || 0, run });
+  if (window.__kartAttempt) window.__kartAttempt.used = true;
+  evPost({ report: n.event, code: n.code, slot: meIdx, name: me.label || myName(), finished: !!me.finished, time: me.finishTime || 0, kills: me.kills || 0, run })
+    .then(({ j }) => { if (j?.verified === false && j.reason) logEvent('⚠️ Run not counted: ' + j.reason); });
 }
 function evShareX(e) {
   const M = MAPS_BY[e.map] || MAPS_BY.bonfire;
@@ -3637,7 +3697,7 @@ function joinRoom(code) {
       clearTimeout(timer); $('btnJoinGo').disabled = false; $('joinStatus').textContent = 'Joining…';
       try { const fast = peer.connect(ROOM_PREFIX + code, { reliable: false, label: 'fast', serialization: 'json' }); net.fast = fast; fast.on('data', onClientData); } catch {}
       // the very first message on a fresh channel can get lost, so say hello until the host answers
-      let tries = 0; const hello = () => { if (!net || net.conn !== conn || net.lobby) return; if (tries++ > 8) { fail('Connected, but the host is not answering. Ask them to reopen the room.'); return; } conn.send({ t: 'hello', tab: TAB_ID, name: myName(), driver: pubDriver(driverOf(cfg.driver)), level: myLevel(), trail: myTrailId(), ticket: net.ticket }); setTimeout(hello, 1200); };
+      let tries = 0; const hello = () => { if (!net || net.conn !== conn || net.lobby) return; if (tries++ > 8) { fail('Connected, but the host is not answering. Ask them to reopen the room.'); return; } conn.send({ t: 'hello', tab: TAB_ID, name: myName(), driver: myPub(), level: myLevel(), trail: myTrailId(), ticket: net.ticket }); setTimeout(hello, 1200); };
       setTimeout(hello, 150);
     });
     // a network that blocks peer-to-peer (and no relay got through) fails here instead of hanging on "Connecting…"
@@ -3714,7 +3774,7 @@ const kartLabel = (() => { let seen = {}; const f = (r, reset) => { if (reset) {
 function soloRoster() {
   const me = driverOf(cfg.driver);
   const pool = allDrivers().filter(d => d !== me).sort(() => Math.random() - 0.5);
-  const list = [{ name: myName(), driver: pubDriver(me), human: true, peer: 'host', level: myLevel(), trail: myTrailId() }];
+  const list = [{ name: myName(), driver: myPub(), human: true, peer: 'host', level: myLevel(), trail: myTrailId() }];
   kartLabel(null, true); kartLabel(me);
   for (let i = 0; i < Math.max(cfg.bots, mode === 'race' ? 1 : 1); i++) { const d = pool.length ? pool[i % pool.length] : me; list.push({ name: kartLabel(d), driver: pubDriver(d), human: false, level: BOT_LVL[cfg.diff] || 9 }); }
   return list;
@@ -3927,9 +3987,9 @@ let preview = null, previewId = '';
 // a slowly turning kart behind the lobby, in the colours of the selected driver
 function updatePreview() {
   const d = driverOf(cfg.driver);
-  if (preview && previewId === d.id + myName()) return;
+  if (preview && previewId === d.id + myName() + myBody()) return;
   if (preview) scene.remove(preview);
-  preview = buildKart(d, myName(), true); previewId = d.id + myName();
+  preview = buildKart({ ...d, body: myBody() }, myName(), true); previewId = d.id + myName() + myBody();
   const spot = mode === 'arena' ? new THREE.Vector3(40, 0, 60) : PTS[90].clone().addScaledVector(NRM[90], -2);
   preview.position.copy(spot);
 }
@@ -4198,8 +4258,8 @@ function syncMeToRoom() {
   clearTimeout(syncT);
   syncT = setTimeout(() => {
     if (!net) return;
-    if (net.host) { const me = net.players.find(p => p.id === 'host'); if (me) { me.name = myName(); me.driver = pubDriver(driverOf(cfg.driver)); } renderRoom(); broadcast(lobbyInfo()); }
-    else net.send({ t: 'hello', name: myName(), driver: pubDriver(driverOf(cfg.driver)), level: myLevel(), trail: myTrailId(), ticket: net.ticket });
+    if (net.host) { const me = net.players.find(p => p.id === 'host'); if (me) { me.name = myName(); me.driver = myPub(); } renderRoom(); broadcast(lobbyInfo()); }
+    else net.send({ t: 'hello', name: myName(), driver: myPub(), level: myLevel(), trail: myTrailId(), ticket: net.ticket });
   }, 250);
 }
 $('roster').addEventListener('click', e => {
