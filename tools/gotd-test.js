@@ -18,16 +18,17 @@ function call(method, wallet, bodyObj, query = '') {
   });
 }
 // la / div / dr tune the autopilot: different values give different (all legal) lap times
-function drive(map, seed, token, la = 24, div = 20, dr = 24, driver = 'launchy') {
+// items: run with the boost-only item boxes on, firing each item as soon as it lands
+function drive(map, seed, token, la = 24, div = 20, dr = 24, driver = 'launchy', items = 0) {
   const M = MAPS[map].__sim || (MAPS[map].__sim = KS.loadMap(MAPS[map]));
-  const k = KS.start(M, KS.driverStats({ id: driver }), 0, seed), inputs = [];
+  const k = KS.start(M, KS.driverStats({ id: driver }), 0, seed, { items }), inputs = [];
   for (let n = 0; n < 3 * 120 * KS.HZ && k.lap < 3; n++) {
     const t = (k.idx + la) % M.N, want = KS.iatan2(M.px[t] - k.x, M.pz[t] - k.z);
     let d = ((want - k.h) % KS.A + KS.A) % KS.A; if (d > KS.A / 2) d -= KS.A;
-    const st = Math.max(-127, Math.min(127, Math.round(d / div))), b = KS.T | (Math.abs(d) > KS.A / dr ? KS.D : 0);
+    const st = Math.max(-127, Math.min(127, Math.round(d / div))), b = KS.T | (Math.abs(d) > KS.A / dr ? KS.D : 0) | (k.item ? KS.I : 0);
     inputs.push([b, st]); KS.step(M, k, b, st, KS.RANKED.band, KS.RANKED.offCap);
   }
-  return { v: 2, map, laps: 3, slot: 0, driver: { id: driver }, band: KS.RANKED.band, offCap: KS.RANKED.offCap, rocket: 0, attempt: token, rle: KS.encode(inputs) };
+  return { v: 2, map, laps: 3, slot: 0, driver: { id: driver }, band: KS.RANKED.band, offCap: KS.RANKED.offCap, rocket: 0, items, attempt: token, rle: KS.encode(inputs) };
 }
 const att = async w => (await call('POST', w, { gotd: 'attempt' })).j;
 
@@ -62,11 +63,18 @@ const att = async w => (await call('POST', w, { gotd: 'attempt' })).j;
   g = (await call('GET', null, undefined, '?gotd=ghost')).j.ghost;
   check('the ghost is always the leader\'s run', g.name === fast && g.ms === Math.min(tA, tB));
 
+  // item boxes: C drives B's line with boosts and takes the lead; the ghost replays with its boxes
+  let c = await att(C); r = await call('POST', C, { gotd: 'run', run: drive(map, c.seed, c.token, 24, 20, 24, 'launchy', 1), name: 'Cara' });
+  check('a run with item boxes is verified and is faster', r.code === 200 && r.j.finished && r.j.timeMs < Math.min(tA, tB) && r.j.leader, r.j.timeMs + ' ms');
+  const tC = r.j.timeMs; g = (await call('GET', null, undefined, '?gotd=ghost')).j.ghost;
+  check('an item ghost keeps its boxes and replays to its time', g.name === 'Cara' && g.log.items === 1 && KS.verifyRun(MAPS, g.log, { map, laps: 3, seed: g.seed, items: true }).timeMs === tC);
+  c = await att(C); { const l = drive(map, c.seed, c.token, 24, 20, 24, 'launchy', 1); l.items = 2; check('an unknown items mode is refused', (await call('POST', C, { gotd: 'run', run: l })).code === 400); }
+
   // a worse time doesn't replace your best
   a = await att(A); r = await call('POST', A, { gotd: 'run', run: drive(map, a.seed, a.token, 40, 30, 16), name: 'Alice' });
   const top = (await call('GET', A, undefined, '?gotd=1')).j;
   check('a slower run keeps your best', top.top.find(x => x.name === 'Alice').ms === Math.min(tA, r.j.finished ? Math.min(tA, r.j.timeMs) : tA) && (r.j.finished ? r.j.best === (r.j.timeMs < tA) : true));
-  check('board: 2 players, fastest first, me shows rank and best', top.top.length === 2 && top.top[0].ms <= top.top[1].ms && top.me.bestMs != null && top.me.rank >= 1);
+  check('board: 3 players, fastest first, me shows rank and best', top.top.length === 3 && top.top[0].ms <= top.top[1].ms && top.me.bestMs != null && top.me.rank >= 1);
 
   // cheats
   check('the same attempt twice is refused', (await call('POST', B, { gotd: 'run', run: logB })).code === 400);
@@ -86,7 +94,7 @@ const att = async w => (await call('POST', w, { gotd: 'attempt' })).j;
   const real = Date.now; Date.now = () => real() + 86400000;
   r = await call('GET', null, undefined, '?gotd=1');
   check('next day: fresh board and a new map', r.j.top.length === 0 && r.j.day.id === day.id + 1 && r.j.day.map !== map);
-  check('yesterday\'s winner is kept', r.j.yesterday?.winner?.name === fast && r.j.yesterday.map === map);
+  check('yesterday\'s winner is kept', r.j.yesterday?.winner?.name === 'Cara' && r.j.yesterday.map === map);
   check('no ghost yet on the new day', (await call('GET', null, undefined, '?gotd=ghost')).j.ghost === null);
   Date.now = real; a = await att(A); Date.now = () => real() + 86400000;
   check('yesterday\'s attempt is refused today', (await call('POST', A, { gotd: 'run', run: drive(map, a.seed, a.token) })).code === 400);

@@ -177,7 +177,7 @@ async function gotd(req, res, now, url, b) {
     const [fresh] = await kv(['SET', `gd:used:${tk.n}`, '1', 'NX']); await kv(['EXPIRE', `gd:used:${tk.n}`, String(2 * DAY / 1000)]);
     if (!fresh) return send(res, 400, { error: 'That attempt was already used.' });
     const seed = parseInt(hmac(`gdseed|${tk.d}|${who}|${tk.n}`).slice(0, 8), 16) >>> 0;
-    const r = verifyKartRun(log, { map: day.map, laps: GD_LAPS, seed });
+    const r = verifyKartRun(log, { map: day.map, laps: GD_LAPS, seed, items: true }); // boost-only item boxes allowed
     if (!r.ok) return send(res, 400, { error: 'Run not counted: ' + r.reason });
     if (!r.finished) return send(res, 200, { ok: true, finished: false });
     const [z0] = await kv(['ZRANGE', `gd:${d}:times`, '0', '0', 'WITHSCORES']), [lead] = pairs(z0);
@@ -185,7 +185,7 @@ async function gotd(req, res, now, url, b) {
     const better = prev == null || r.timeMs < +prev, ttl = String(3 * DAY / 1000);
     if (better) {
       const name = String(b.name || '').replace(/[^\w .$-]/g, '').trim().slice(0, 14) || gdShort(who);
-      const keep = { v: 2, map: log.map, laps: log.laps, slot: log.slot, driver: { id: log.driver?.id }, band: log.band, offCap: log.offCap, rocket: 0, rle: log.rle }; // the ghost: inputs only, no token
+      const keep = { v: 2, map: log.map, laps: log.laps, slot: log.slot, driver: { id: log.driver?.id }, band: log.band, offCap: log.offCap, rocket: 0, items: log.items ? 1 : 0, rle: log.rle }; // the ghost: inputs only, no token
       await kv(['ZADD', `gd:${d}:times`, 'LT', String(r.timeMs), who], ['HSET', `gd:${d}:runs`, who, JSON.stringify({ name, log: keep, seed })], ['HSET', `gd:${d}:who`, who, JSON.stringify({ name, driver: log.driver?.id || '' })],
         ['EXPIRE', `gd:${d}:times`, ttl], ['EXPIRE', `gd:${d}:runs`, ttl], ['EXPIRE', `gd:${d}:who`, ttl]);
     }
@@ -247,7 +247,7 @@ module.exports = async (req, res) => {
       const [fresh] = await kv(['SET', `mw:used:${tk.n}`, '1', 'NX']); await kv(['EXPIRE', `mw:used:${tk.n}`, String(2 * DAY / 1000)]);
       if (!fresh) return send(res, 400, { error: 'That attempt was already used.' });
       const seed = parseInt(hmac(`seed|${tk.w}|${who}|${tk.n}`).slice(0, 8), 16) >>> 0;
-      const r = verifyKartRun(log, { map: week.map, laps: LAPS, seed });
+      const r = verifyKartRun(log, { map: week.map, laps: LAPS, seed, items: true }); // boost-only item boxes allowed
       if (!r.ok) return send(res, 400, { error: 'Run not counted: ' + r.reason });
       if (!r.finished) return send(res, 200, { ok: true, finished: false, points: 0, counted: false });
       const [pledge] = await kv(['HGET', `mw:${wk}:pledge`, who]);

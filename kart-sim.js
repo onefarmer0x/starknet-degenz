@@ -6,7 +6,7 @@
 //  - every division goes through idiv() (truncates toward zero, exact like Cairo's integer division)
 //  - gameplay randomness only from rng(seed) (mulberry32 on u32 maths); never Math.random, never sort-shuffles
 //  - map data is canonical JSON (from window.__kartExport() in race.html): the sim never builds geometry itself
-// Ported from race.html: stepKart (race mode, one kart, no items/spin/knockback yet), track, groundAt,
+// Ported from race.html: stepKart (race mode, one kart, boost-only item boxes as an option, no spin/knockback), track, groundAt,
 // surfaceCollide, wallHit, padCheck. One step = 1/120 s, same as the game's fixed physics step.
 (function (root) {
   const S = 10000, HZ = 120, A = 1 << 20; // value scale, steps per second, angle units per full turn
@@ -57,7 +57,14 @@
       px: j.pts.map(p => q(p[0])), pz: j.pts.map(p => q(p[1])), nx: j.pts.map(p => q(p[2])), nz: j.pts.map(p => q(p[3])), hd: j.pts.map(p => wrap(Math.round(p[4] * RAD))),
       surf: (j.surf || []).map(s => ({ x: q(s.x), z: q(s.z), c: q(s.c), s: q(s.s), hx: q(s.hx), hz: q(s.hz), h0: q(s.h0), h1: q(s.h1), kick: q(s.kick || 0), slab: q(s.slab || 0) })),
       pads: (j.pads || []).map(p => ({ x: q(p.x), z: q(p.z), c: q(p.c), s: q(p.s), hx: q(p.hx), hz: q(p.hz) })),
+      boxes: boxLayout(j.N, j.pts.map(p => q(p[0])), j.pts.map(p => q(p[1])), j.pts.map(p => q(p[2])), j.pts.map(p => q(p[3]))),
     };
+  }
+  // item boxes: rows at 12/37/60/83 % of the lap, 4 across at -8, -2.7, 2.7, 8 m off the centre line (race.html raceBoxes order)
+  function boxLayout(N, px, pz, nx, nz) {
+    const out = [];
+    for (const f of [12, 37, 60, 83]) { const i = idiv(f * N, 100); for (const o of [-80000, -27000, 27000, 80000]) out.push([px[i] + idiv(nx[i] * o, S), pz[i] + idiv(nz[i] * o, S)]); }
+    return out;
   }
   // world → a box's local frame (same convention as race.html: lx = dx·c − dz·s, lz = dx·s + dz·c)
   const local = (o, x, z) => { const dx = x - o.x, dz = z - o.z; return [idiv(dx * o.c - dz * o.s, S), idiv(dx * o.s + dz * o.c, S)]; };
@@ -79,7 +86,9 @@
   // another seed no longer finish (tools/kartsim/redteam.js). That is a second layer only: what stops a reused log is
   // the server binding each log to a one-time attempt token (event + wallet + expiry). A live-driven lap's time moves
   // by about ±2 frames with the nudge; best-of-N attempts evens that out.
-  function start(M, stats, slot = 0, seed = null) {
+  // opts.items (1): item boxes are on. Ranked boxes hold boosts only, so they can't touch anyone else's kart:
+  // 🚀 PUMP (1.6 s) or 🌕 MOON (2.8 s, 1 in 5), drawn from the attempt's seed. Each kart sees its own boxes (3 s respawn).
+  function start(M, stats, slot = 0, seed = null, opts = {}) {
     const N = M.N, i = (N - 14 - Math.floor(slot / 2) * 10 + N) % N, lane = (slot % 2 ? 1 : -1) * 55000;
     const k = {
       spd: stats.spd, acc: stats.acc, hnd: stats.hnd,
@@ -88,10 +97,27 @@
       idx: i, lap: 0, passedHalf: 0, progress: 0, f: 0,
     };
     if (seed != null) { const r = rng(seed), j = n => (r() % (2 * n + 1)) - n; k.x += j(10000); k.z += j(10000); k.h = wrap(k.h + j(2000)); }
+    if (opts.items) { k.items = 1; k.item = 0; k.roll = 0; k.rollItem = 0; k.irs = ((seed ?? 0) ^ 0x5bd1e995) >>> 0; k.boxT = M.boxes.map(() => 0); }
     return k;
   }
   // one input per step: bits (1 throttle, 2 brake, 4 drift, 8 item) and steer as int8 (-127..127, + = left)
   const T = 1, B = 2, D = 4, I = 8;
+  const PUMP = 1, MOON = 2, ROLL = 108, BOX_RESPAWN = 360, BOX_R2 = 27 * S * S;
+  function inext(k) { k.irs = (k.irs + 0x6d2b79f5) >>> 0; let t = Math.imul(k.irs ^ (k.irs >>> 15), 1 | k.irs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; }
+  // the item part of a step: the roll finishes, the I bit fires a held item, then boxes the kart drives through
+  function itemsUse(k, bits) {
+    if (k.roll > 0 && --k.roll === 0) { k.item = k.rollItem; k.rollItem = 0; }
+    if ((bits & I) && k.item) { k.boost = imax(k.boost, k.item === MOON ? 336 : 192); k.item = 0; }
+  }
+  function itemsPick(M, k) {
+    for (let i = 0; i < k.boxT.length; i++) {
+      if (k.boxT[i] > 0) { k.boxT[i]--; continue; }
+      const dx = M.boxes[i][0] - k.x, dz = M.boxes[i][1] - k.z;
+      if (dx * dx + dz * dz >= BOX_R2 || iabs(k.y) >= 45000) continue;
+      k.boxT[i] = BOX_RESPAWN;
+      if (!k.item && !k.roll) { k.roll = ROLL; k.rollItem = inext(k) % 5 === 0 ? MOON : PUMP; }
+    }
+  }
   function wallHit(k, nx, nz) {
     const fx = isin(k.h), fz = icos(k.h), into = -idiv(fx * nx + fz * nz, S) * (isign(k.speed) || 1);
     if (into <= 0) return;
@@ -133,6 +159,7 @@
   // band: top-speed multiplier × S (10000 = 1; phones' speed setting; bots' skill). off-road cap as on desktop.
   function step(M, k, bits, steer8, band = S, offCap = 4500) {
     k.f++;
+    if (k.items) itemsUse(k, bits);
     const throttle = bits & T, brake = bits & B, wantDrift = !!(bits & D);
     const steer = idiv(imax(-127, imin(127, steer8 | 0)) * S, 127);
     const maxBase = 640000 + k.spd * 32000, accel = 260000 + k.acc * 34000, turnRate = 15000 + k.hnd * 1100;
@@ -169,25 +196,27 @@
     else k.grounded = k.y - gY < 500 ? 1 : 0;
     const d = track(M, k);
     if (d > idiv(M.roadW * 22, 10)) { k.x += idiv((M.px[k.idx] - k.x) * 2, HZ); k.z += idiv((M.pz[k.idx] - k.z) * 2, HZ); k.speed -= idiv(k.speed, HZ); }
+    if (k.items) itemsPick(M, k);
     return k;
   }
   // state fingerprint for checkpoints (and later the onchain chunked replay)
   const STATE_KEYS = ['x', 'z', 'y', 'vy', 'h', 'speed', 'boost', 'drifting', 'driftDir', 'driftT', 'wallT', 'grounded', 'side', 'idx', 'lap', 'passedHalf', 'f'];
-  const snapshot = k => STATE_KEYS.map(n => k[n] | 0).concat([k.lastG == null ? -1 : k.lastG]);
+  const snapshot = k => STATE_KEYS.map(n => k[n] | 0).concat([k.lastG == null ? -1 : k.lastG], k.items ? [k.item, k.roll, k.rollItem, k.irs, ...k.boxT] : []);
 
   // input log: 2 bytes per step (bits, steer+128), run-length encoded as [count, bits, steer] triples
   function encode(inputs) { const out = []; for (const [b, s] of inputs) { const l = out[out.length - 1]; if (l && l[1] === b && l[2] === s && l[0] < 65535) l[0]++; else out.push([1, b, s]); } return out; }
   function decode(rle) { const out = []; for (const [n, b, s] of rle) for (let i = 0; i < n; i++) out.push([b, s]); return out; }
-  // opts: band / offCap (× S), rocket (rocket start: 1.2 s of boost on the first step)
+  // opts: band / offCap (× S), rocket (rocket start: 1.2 s of boost on the first step), items (boxes on, see start)
   function replay(M, stats, inputs, slot = 0, laps = 1, opts = {}) {
-    const k = start(M, stats, slot, opts.seed ?? null), band = opts.band ?? S, offCap = opts.offCap ?? 4500;
+    const k = start(M, stats, slot, opts.seed ?? null, { items: opts.items }), band = opts.band ?? S, offCap = opts.offCap ?? 4500;
     if (opts.rocket) k.boost = 144;
     for (const [b, s] of inputs) { step(M, k, b, s, band, offCap); if (k.lap >= laps) return { finished: true, steps: k.f, timeMs: idiv(k.f * 1000, HZ), state: snapshot(k) }; }
     return { finished: false, steps: k.f, state: snapshot(k) };
   }
 
   // ---------- ranked run logs (what the browser sends, what the server replays) ----------
-  // log: { v: 2, map, laps, slot, driver: { id }, band, offCap, rocket, attempt, steps, rle: [[count, bits, steer], ...] }
+  // log: { v: 2, map, laps, slot, driver: { id }, band, offCap, rocket, items, attempt, steps, rle: [[count, bits, steer], ...] }
+  // items: 1 when the run had item boxes (Meme Wars, Ghost of the Day); missing or 0 otherwise.
   // Ranked physics is pinned, the same for everyone: full speed band, desktop off-road cap, no rocket start, roster
   // drivers only (custom-coin stats come from the address, so an address could be ground to 9/9/9).
   const RANKED = { band: S, offCap: 4500 };
@@ -200,7 +229,8 @@
     }
     return null;
   }
-  // checks a log against the race it claims to be from and replays it. expect: { map, laps, seed } fixed by the server.
+  // checks a log against the race it claims to be from and replays it. expect: { map, laps, seed, items } fixed by the server.
+  // expect.items true: the log may run with boxes on or off (log.items 1 or 0); otherwise boxes must be off.
   // seed: the attempt's seed. The server checks the attempt token itself (signature, owner, expiry) and passes its seed.
   // Rejects anything the game can't produce (Corsair lesson: never trust the client, reject illegal inputs).
   function verifyRun(maps, log, expect = {}) {
@@ -215,6 +245,8 @@
     if (log.band !== RANKED.band) return bad('band');
     if (log.offCap !== RANKED.offCap) return bad('offCap');
     if (log.rocket) return bad('rocket');
+    const items = log.items == null ? 0 : log.items;
+    if (items !== 0 && !(items === 1 && expect.items === true)) return bad('items');
     if (!log.driver || !Object.hasOwn(DRIVERS, log.driver.id)) return bad('driver');
     const stats = driverStats({ id: log.driver.id });
     if (!Array.isArray(log.rle) || log.rle.length > 200000) return bad('inputs');
@@ -226,7 +258,7 @@
       total += n; if (total > log.laps * 120 * HZ) return bad('too long'); // 2 minutes a lap at most
     }
     const M = maps[log.map].__sim || (maps[log.map].__sim = loadMap(maps[log.map]));
-    const r = replay(M, stats, decode(log.rle), log.slot, log.laps, { ...RANKED, seed: expect.seed });
+    const r = replay(M, stats, decode(log.rle), log.slot, log.laps, { ...RANKED, seed: expect.seed, items });
     return { ok: true, finished: r.finished, timeMs: r.finished ? r.timeMs : null, steps: r.steps, stats };
   }
 

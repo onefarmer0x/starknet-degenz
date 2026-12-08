@@ -2965,17 +2965,20 @@ function simAttach(k, slot) {
   // ?ranked (local testing, nothing is paid or submitted): a random local seed stands in for the server's attempt
   const att = window.__kartAttempt || (new URLSearchParams(location.search).has('ranked') ? { token: null, seed: (Math.random() * 2 ** 32) >>> 0 } : null); if (!att || att.used || !Number.isInteger(att.seed)) return 'No fresh ranked attempt from the server';
   simMap = KartSim.loadMap(SIM_MAPS[curMap]);
-  k.simK = KartSim.start(simMap, KartSim.driverStats({ id: d.id }), slot, att.seed);
-  k.simLog = { v: 2, map: curMap, laps: LAPS, slot, driver: { id: d.id }, attempt: att.token ?? null, inputs: [] };
+  const items = mwRace || gotdRace ? 1 : 0; // boost-only item boxes (kart-sim start); tournaments stay item-free
+  k.simK = KartSim.start(simMap, KartSim.driverStats({ id: d.id }), slot, att.seed, { items });
+  k.simLog = { v: 2, map: curMap, laps: LAPS, slot, driver: { id: d.id }, attempt: att.token ?? null, items, inputs: [] };
+  k.simUse = false; k.item = null; k.rolling = 0; setItemHud(null);
   k.simSeed = att.seed;
   ghostsAttach();
   return '';
 }
 function simDrive(k, throttle, brake, steer, wantDrift) {
   const KS = KartSim, S = KS.S, s = k.simK, L = k.simLog;
-  const bits = (throttle ? KS.T : 0) | (brake ? KS.B : 0) | (wantDrift ? KS.D : 0), st = Math.round(Math.max(-1, Math.min(1, steer || 0)) * 127);
-  L.inputs.push([bits, st]);
-  const lap0 = s.lap; KS.step(simMap, s, bits, st, KS.RANKED.band, KS.RANKED.offCap);
+  const bits = (throttle ? KS.T : 0) | (brake ? KS.B : 0) | (wantDrift ? KS.D : 0) | (k.simUse ? KS.I : 0), st = Math.round(Math.max(-1, Math.min(1, steer || 0)) * 127);
+  k.simUse = false; L.inputs.push([bits, st]);
+  const lap0 = s.lap, roll0 = s.roll; KS.step(simMap, s, bits, st, KS.RANKED.band, KS.RANKED.offCap);
+  if (s.items) simItems(k, s, roll0);
   // mirror the integer state onto the kart, so rendering, HUD, camera and the network stream work as usual
   const p = k.m.position; p.x = s.x / S; p.z = s.z / S; k.y = s.y / S; k.vy = s.vy / S; p.y = k.y;
   k.heading = s.h / KS.RAD; k.speed = s.speed / S; k.boost = s.boost / KS.HZ;
@@ -2988,8 +2991,17 @@ function simDrive(k, throttle, brake, steer, wantDrift) {
   if (k.lap >= LAPS && L.finishSteps == null) { L.finishSteps = s.f; ghostSavePB(k); if (mwRace && k === ME()) mwSubmit(); if (gotdRace && k === ME()) gotdSubmit(); }
   return k.drifting ? k.driftDir * (0.75 + 0.55 * (steer * k.driftDir + 1) / 2) : steer;
 }
+// the sim's item boxes → the game's HUD: picking up rolls the item for 0.9 s, then it waits for the item key
+const SIM_ITEM = it => RACE_ITEMS.find(r => r.id === (it === 2 ? 'moon' : 'pump'));
+function simItems(k, s, roll0) {
+  if (s.roll > 0) {
+    if (!roll0) { k.rollItem = SIM_ITEM(s.rollItem); setItemHud('roll'); blip(1000, 0.08); xpPickup(k); }
+    k.rolling = s.roll / KartSim.HZ;
+  } else if (roll0) { k.rolling = 0; k.item = SIM_ITEM(s.item); setItemHud(k.item); logEvent(`${k.item.icon} You picked up ${k.item.name}`, 'pick'); blip(1200, 0.08); }
+  if (!s.item && k.item && !s.roll) { k.item = null; }
+}
 // the run log for the server (evSelfReport sends this): null when your kart isn't sim-driven this race
-window.__kartRunLog = () => { const k = ME(); if (!k?.simLog) return null; const L = k.simLog; return { v: 2, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, band: KartSim.RANKED.band, offCap: KartSim.RANKED.offCap, rocket: 0, attempt: L.attempt, steps: L.inputs.length, finishSteps: L.finishSteps ?? null, rle: KartSim.encode(L.inputs) }; };
+window.__kartRunLog = () => { const k = ME(); if (!k?.simLog) return null; const L = k.simLog; return { v: 2, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, band: KartSim.RANKED.band, offCap: KartSim.RANKED.offCap, rocket: 0, attempt: L.attempt, steps: L.inputs.length, finishSteps: L.finishSteps ?? null, items: L.items || 0, rle: KartSim.encode(L.inputs) }; };
 // ---- ghosts: verified runs replayed beside you by the same sim, see-through and with no contact. Sources:
 // window.__kartGhosts = [{ name, log, seed }] (an event's top runs, set by the event code before the start) and your
 // own best ranked run on this map and lap count (localStorage). Ghosts step once per sim step, so they are frame-exact.
@@ -3006,7 +3018,7 @@ function ghostsAttach() {
     const m = buildKart(r, null, false);
     m.traverse(o => { if (!o.material) return; const fade = x => { x = x.clone(); x.transparent = true; x.opacity = 0.35; x.depthWrite = false; return x; }; o.material = Array.isArray(o.material) ? o.material.map(fade) : fade(o.material); });
     scene.add(m);
-    ghosts.push({ name: g.name || r.name, m, s: KartSim.start(simMap, KartSim.driverStats({ id: r.id }), L.slot, g.seed), inputs: KartSim.decode(L.rle), i: 0 });
+    ghosts.push({ name: g.name || r.name, m, s: KartSim.start(simMap, KartSim.driverStats({ id: r.id }), L.slot, g.seed, { items: L.items ? 1 : 0 }), inputs: KartSim.decode(L.rle), i: 0 });
   }
   if (ghosts.length) logEvent('👻 Racing ' + ghosts.map(g => g.name).join(', '));
 }
@@ -3024,13 +3036,13 @@ function ghostSavePB(k) {
   try {
     const old = JSON.parse(localStorage.getItem(ghostKey()) || 'null');
     if (old && old.steps <= L.finishSteps) return;
-    const log = { v: 2, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, rle: KartSim.encode(L.inputs.slice(0, L.finishSteps)) };
+    const log = { v: 2, map: L.map, laps: L.laps, slot: L.slot, driver: L.driver, items: L.items || 0, rle: KartSim.encode(L.inputs.slice(0, L.finishSteps)) };
     localStorage.setItem(ghostKey(), JSON.stringify({ log, seed: k.simSeed, steps: L.finishSteps }));
   } catch {}
 }
 function stepKart(k, dt) {
   const r = !k.human && botStats ? { ...k.r, spd: botStats.spd, acc: botStats.acc } : k.r;
-  if (k.rolling > 0 && (k.rolling -= dt) <= 0) {
+  if (!k.simK && k.rolling > 0 && (k.rolling -= dt) <= 0) {
     k.rolling = 0;
     if (mode === 'race') { k.item = k.rollItem; setItemHud(k.item); logEvent(`${k.item.icon} You picked up ${k.item.name}`, 'pick'); }
     else { k.weapon = k.rollItem; k.ammo = WEAPONS[k.weapon].ammo; setItemHud({ icon: WEAPONS[k.weapon].icon, name: WEAPONS[k.weapon].name }, k.ammo); logEvent(`${WEAPONS[k.weapon].icon} You picked up ${WEAPONS[k.weapon].name}${k.ammo > 1 ? ' ×' + k.ammo : ''}`, 'pick'); }
@@ -3216,10 +3228,11 @@ function collisions(dt) {
       emit({ e: 'ramspin', a: karts.indexOf(ram), v: karts.indexOf(vic) });
     }
   }
-  const boxes = mode === 'race' ? raceBoxes : arenaBoxes;
+  const boxes = mode === 'race' ? raceBoxes : arenaBoxes, simBoxes = mode === 'race' && ME()?.simK?.items ? ME().simK.boxT : null;
+  if (simBoxes) boxes.forEach((b, i) => { b.m.visible = !simBoxes[i]; }); // your own boxes, as the server's replay sees them
   for (const k of live) {
-    for (const b of boxes) if (b.m.visible && (b.m.position.x - k.m.position.x) ** 2 + (b.m.position.z - k.m.position.z) ** 2 < 27 && Math.abs(k.m.position.y - (b.baseY - 2.4)) < 4.5) {
-      if (k.simK) continue; // ranked rules: no items (the server replay can't see them)
+    if (!simBoxes) for (const b of boxes) if (b.m.visible && (b.m.position.x - k.m.position.x) ** 2 + (b.m.position.z - k.m.position.z) ** 2 < 27 && Math.abs(k.m.position.y - (b.baseY - 2.4)) < 4.5) {
+      if (k.simK) continue; // tournament ranked rules: no items (the server replay doesn't run them)
       b.m.visible = false; b.respawn = mode === 'race' ? 3 : 5;
       if (mode === 'race') giveRaceItem(k); else giveWeapon(k);
       if (k.isPlayer) blip(1000, 0.08);
@@ -3235,7 +3248,7 @@ function collisions(dt) {
       }
     }
   }
-  for (const b of boxes) if (!b.m.visible && (b.respawn -= dt) <= 0) b.m.visible = true;
+  if (!simBoxes) for (const b of boxes) if (!b.m.visible && (b.respawn -= dt) <= 0) b.m.visible = true;
   animWeapons(raceT);
   for (let i = hazards.length - 1; i >= 0; i--) { const h = hazards[i]; if (h.arm > 0) h.arm -= dt; if ((h.life -= dt) < 0) { scene.remove(h.m); hazards.splice(i, 1); } }
   for (let i = projectiles.length - 1; i >= 0; i--) {
@@ -3376,7 +3389,7 @@ function hud() {
   $('hSpeed').innerHTML = `${Math.round(Math.abs(p.speed) * 1.6)}<small>KM/H</small>`;
   const lvl = p.driftT > 2.2 ? 3 : p.driftT > 1.3 ? 2 : 1;
   const dr = $('hDrift'); dr.className = 'drift l' + lvl; dr.firstChild.style.width = p.drifting ? Math.min(100, p.driftT / 2.2 * 100) + '%' : '0%';
-  if (p.rolling > 0) { const pool = mode === 'race' ? RACE_ITEMS.filter(r => r.lvl <= (p.level || 1)) : Object.values(WEAPONS).filter(w => w.lvl <= (p.level || 1)); $('hItemIcon').textContent = pool[(rollI++ >> 2) % pool.length].icon; }
+  if (p.rolling > 0) { const pool = p.simK?.items ? RACE_ITEMS.filter(r => r.id === 'pump' || r.id === 'moon') : mode === 'race' ? RACE_ITEMS.filter(r => r.lvl <= (p.level || 1)) : Object.values(WEAPONS).filter(w => w.lvl <= (p.level || 1)); $('hItemIcon').textContent = pool[(rollI++ >> 2) % pool.length].icon; }
   mm.clearRect(0, 0, 340, 340); mm.lineJoin = 'round'; mm.lineCap = 'round';
   if (mode === 'race') {
     for (const [w, c] of [[24, '#1f3a86'], [15, '#ffffff']]) { mm.beginPath(); PTS.forEach((q, i) => { const [x, y] = mmXY(q.x, q.z); i ? mm.lineTo(x, y) : mm.moveTo(x, y); }); mm.closePath(); mm.lineWidth = w; mm.strokeStyle = c; mm.stroke(); }
@@ -3487,6 +3500,7 @@ function notify(ev) {
 
 // what the local player's ITEM / FIRE button does: act locally, or ask the host to do it
 function playerUse(k) {
+  if (k.simK) { if (!k.simK.item || !k.item) return; k.simUse = true; useRaceItem(k); return; }
   if (!isClient()) { if (mode === 'race') useRaceItem(k); else fire(k); return; }
   const w = mode === 'race' ? k.item?.id : k.weapon;
   if (!w) return;
@@ -4631,7 +4645,7 @@ async function mwOpen() {
     ${me.points ? '' : '<button class="btn small" type="button" data-mwchange>Change coin</button>'}`;
 }
 // ---------- Ghost of the Day (api/memewars.js ?gotd): one map a day, today's fastest verified run is everyone's ghost ----------
-// A ranked run: pinned physics, roster drivers, no items (the server replays the inputs), just you against the ghost.
+// A ranked run: pinned physics, roster drivers, boost-only item boxes (the server replays the inputs), you against the ghost.
 // Signed out you can still race it as practice; signing in posts the time.
 let GD = null;
 async function gotdLoad() { try { GD = await (await fetch('/api/memewars?gotd=1', { cache: 'no-store' })).json(); } catch { GD = null; } gotdLineUi(); }
@@ -4644,6 +4658,19 @@ function gotdLineUi() {
 }
 setInterval(() => { if (screenNow === 'scrTitle') gotdLineUi(); }, 30000);
 gotdLoad(); // the title line on first load
+// before anyone has set a time there is still a ghost to chase: the house autopilot, driven through the same sim
+// (it grabs the boxes and fires them too). Computed here in ~20 ms, the same run for everyone on the day.
+function gotdHouseGhost(map, laps, seed) {
+  const KS = KartSim, M = KS.loadMap(SIM_MAPS[map]), k = KS.start(M, KS.driverStats({ id: 'degenz' }), 0, seed, { items: 1 }), inputs = [];
+  for (let n = 0; n < laps * 120 * KS.HZ && k.lap < laps; n++) {
+    const t = (k.idx + 24) % M.N, want = KS.iatan2(M.px[t] - k.x, M.pz[t] - k.z);
+    let d = ((want - k.h) % KS.A + KS.A) % KS.A; if (d > KS.A / 2) d -= KS.A;
+    const st = Math.max(-127, Math.min(127, Math.round(d / 20))), b = KS.T | (Math.abs(d) > KS.A / 24 ? KS.D : 0) | (k.item ? KS.I : 0);
+    inputs.push([b, st]); KS.step(M, k, b, st, KS.RANKED.band, KS.RANKED.offCap);
+  }
+  if (k.lap < laps) return null;
+  return { name: '🤖 House ghost', ms: Math.round(k.f * 1000 / KS.HZ), seed, log: { v: 2, map, laps, slot: 0, driver: { id: 'degenz' }, items: 1, rle: KS.encode(inputs) } };
+}
 function gotdEnd() { if (gotdRace) { gotdRace = null; window.__kartGhosts = null; } }
 async function gotdStart() {
   const d = driverOf(cfg.driver); if (d.custom) return toast('Ghost of the Day uses the roster drivers: pick one in Driver first.');
@@ -4656,11 +4683,13 @@ async function gotdStart() {
     if (window.DegenzAccount?.address) { const { ok, j } = await mwPost({ gotd: 'attempt' }); if (ok) att = { token: j.token, seed: j.seed }; else toast((j.error || 'Could not start a ranked run') + ': racing as practice.'); }
     const practice = !att;
     window.__kartAttempt = att || { token: null, seed: (Math.random() * 2 ** 32) >>> 0 };
-    window.__kartGhosts = gh?.ghost ? [{ name: '👻 ' + gh.ghost.name, log: gh.ghost.log, seed: gh.ghost.seed }] : [];
-    gotdRace = { map: GD.day.map, mapName: GD.day.mapName, practice, ghostMs: gh?.ghost?.ms ?? null, ghostName: gh?.ghost?.name || '' };
+    const house = gh?.ghost ? null : gotdHouseGhost(GD.day.map, GD.day.laps, GD.day.id >>> 0);
+    window.__kartGhosts = gh?.ghost ? [{ name: '👻 ' + gh.ghost.name, log: gh.ghost.log, seed: gh.ghost.seed }] : house ? [house] : [];
+    gotdRace = { map: GD.day.map, mapName: GD.day.mapName, practice, ghostMs: gh?.ghost?.ms ?? house?.ms ?? null, ghostName: gh?.ghost?.name || '' };
     againFn = gotdStart; cfg.mode = 'race'; mode = 'race'; curMap = GD.day.map;
     startGame({ map: GD.day.map, laps: GD.day.laps, roster: soloRoster().slice(0, 1) }); // you and the ghost, no bots
-    logEvent(gh?.ghost ? `👻 Ghost of the Day: ${gh.ghost.name} set ${fmtT(gh.ghost.ms / 1000)}. Beat it!` : '👻 No ghost yet today: your time becomes the ghost', 'pick');
+    logEvent(gh?.ghost ? `👻 Ghost of the Day: ${gh.ghost.name} set ${fmtT(gh.ghost.ms / 1000)}. Beat it!` : `👻 No ghost yet today: ${house ? `beat the house ghost (${fmtT(house.ms / 1000)}) and ` : ''}your time becomes the ghost`, 'pick');
+    logEvent('📦 Item boxes are on: boosts only (🚀 PUMP, 🌕 MOON)');
     if (practice) logEvent(window.DegenzAccount?.address ? '🏁 Practice run: not posted' : '🔑 Practice run: sign in to post your time and become the ghost');
   } finally { $('btnGotd').disabled = false; }
 }
