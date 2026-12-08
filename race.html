@@ -204,6 +204,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .speed-lines { inset: 0; opacity: 0; transition: opacity 0.25s; background: repeating-conic-gradient(from 0deg at 50% 46%, rgba(255,255,255,0) 0deg 4deg, rgba(255,255,255,0.55) 4deg 4.6deg, rgba(255,255,255,0) 4.6deg 9deg);
   -webkit-mask-image: radial-gradient(circle at 50% 46%, transparent 32%, #000 70%); mask-image: radial-gradient(circle at 50% 46%, transparent 32%, #000 70%); }
 .speed-lines.on { opacity: 1; }
+.vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 60%, rgba(10, 6, 24, 0.32) 100%); }
 .log { left: max(14px, env(safe-area-inset-left, 0px)); bottom: max(14px, env(safe-area-inset-bottom, 0px)); width: min(340px, 38vw); pointer-events: auto; display: grid; gap: 4px; }
 .log-head { justify-self: start; appearance: none; cursor: pointer; border: 3px solid var(--blue-d); border-radius: 10px; background: linear-gradient(180deg, var(--blue-l), var(--blue)); color: #fff; padding: 1px 10px; font: 800 14px var(--ui); text-shadow: 0 2px 0 var(--blue-d); }
 .log-head span { margin-left: 4px; font-size: 11px; border: 2px solid #fff; border-radius: 4px; padding: 0 4px; }
@@ -758,6 +759,7 @@ html .maps-head b { font-size: 22px; }
   <div class="feed" id="hFeed"></div>
   <div class="combo" id="hCombo"></div>
   <div class="pill xpb" id="hXpBoost" hidden>⭐ XP x2 <b id="hXpBoostT"></b></div>
+  <div class="vignette" aria-hidden="true"></div>
   <div class="speed-lines" id="speedLines" aria-hidden="true"></div>
   <div class="banner" id="hBanner"></div>
   <div class="msg" id="hMsg"></div>
@@ -2191,6 +2193,9 @@ const KART_BODIES = [
   { id: 'sled', icon: '🚀', name: 'Rocket sled' }, { id: 'truck', icon: '🛻', name: 'Monster' },
 ];
 const BOT_BODY = { degenz: 'classic', slay: 'sled', brother: 'truck', launchy: 'sled', schizodio: 'buggy', alf: 'buggy' };
+const BEAM_G = new THREE.PlaneGeometry(11, 22);
+const BEAM_M = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xfff0c0, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -3,
+  map: canvasTex(64, 128, (g, w, h) => { const gr = g.createLinearGradient(0, h, 0, 0); gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.moveTo(w * 0.36, h); g.lineTo(w * 0.64, h); g.lineTo(w, 0); g.lineTo(0, 0); g.fill(); }) });
 function buildKart(r, label, mine) {
   const k = new THREE.Group();
   const body = KART_BODIES.some(b => b.id === r.body) ? r.body : (BOT_BODY[r.id] && !mine ? BOT_BODY[r.id] : 'classic');
@@ -2281,6 +2286,9 @@ function buildKart(r, label, mine) {
   const chassis = new THREE.Group();
   [...k.children].forEach(c => { if (!wheels.includes(c) && c !== blob && !sparks.includes(c)) chassis.add(c); });
   k.add(chassis);
+  // headlight beams painted on the road ahead (maps whose theme has headlights), not on low graphics
+  const beam = new THREE.Mesh(BEAM_G, BEAM_M); beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.12, 15.5);
+  beam.visible = cfg.gfx !== 'low' && !!THEMES[MAPS_BY[curMap]?.theme]?.head; k.add(beam);
   shade(k, true, false);
   k.userData = { wheels, head, sparks, sparkM, gun, launcher, minigun, tag, exhausts, blob, chassis, steerWheel: wheelR };
   scene.add(k);
@@ -3099,6 +3107,7 @@ function stepKart(k, dt) {
     else if (off) { k.puffT = 0.07; puff(k, (Math.random() - 0.5) * 5, -2.6, 0xc9a76a, 1.1); }
     else if (k.boost > 0) { k.puffT = 0.08; puff(k, 0, -4.6, 0xffd9a0, 0.7); }
   }
+  skid(k);
   if (k.hitFlash > 0) { k.hitFlash -= dt; u.head.children[0].material.color.setHex(0xff7777); } else u.head.children[0].material.color.setHex(0xffffff);
 }
 function assistSteer(k) {
@@ -3211,6 +3220,22 @@ function collisions(dt) {
     if (done) { scene.remove(pr.m); projectiles.splice(i, 1); }
   }
   stepFx(dt);
+}
+// skid marks: dark tyre streaks left on the road while drifting. One instanced mesh, a ring buffer of segments.
+const SKID_MAX = 900, skidG = new THREE.PlaneGeometry(1, 1); skidG.rotateX(-Math.PI / 2);
+const skidMesh = new THREE.InstancedMesh(skidG, new THREE.MeshBasicMaterial({ color: 0x15111c, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), SKID_MAX);
+skidMesh.count = 0; skidMesh.frustumCulled = false; scene.add(skidMesh);
+let skidNext = 0; const skidTmp = new THREE.Object3D(), skidV = new THREE.Vector3();
+function skidClear() { skidMesh.count = 0; skidNext = 0; skidMesh.instanceMatrix.needsUpdate = true; }
+function skid(k) {
+  if (cfg.gfx === 'low' || !k.grounded || !k.drifting || k.speed < 12) { k.skidLast = null; return; }
+  const now = [-2.6, 2.6].map(sx => k.m.localToWorld(skidV.set(sx, 0, -2.25)).clone());
+  if (k.skidLast) for (let w = 0; w < 2; w++) {
+    const a = k.skidLast[w], b = now[w], len = Math.hypot(b.x - a.x, b.z - a.z); if (len < 0.05 || len > 8) continue;
+    skidTmp.position.set((a.x + b.x) / 2, (a.y + b.y) / 2 + 0.06, (a.z + b.z) / 2); skidTmp.rotation.set(0, Math.atan2(b.x - a.x, b.z - a.z), 0); skidTmp.scale.set(0.85, 1, len + 0.1); skidTmp.updateMatrix();
+    skidMesh.setMatrixAt(skidNext, skidTmp.matrix); skidNext = (skidNext + 1) % SKID_MAX; skidMesh.count = Math.min(SKID_MAX, skidMesh.count + 1);
+  }
+  skidMesh.instanceMatrix.needsUpdate = true; k.skidLast = now;
 }
 // pooled smoke / dust puffs: grow, rise and fade
 const puffG = new THREE.IcosahedronGeometry(1, 1), puffs = [];
@@ -3908,7 +3933,7 @@ function startGame(opts = {}) {
   const roster = opts.roster || soloRoster();
   curMap = MAPS_BY[opts.map] ? opts.map : cfg.map; mode = MAPS_BY[curMap].world; LAPS = opts.laps || cfg.laps; matchLen = (opts.mins || cfg.mins) * 60;
   meIdx = opts.me || 0;
-  karts.forEach(k => scene.remove(k.m));
+  karts.forEach(k => scene.remove(k.m)); skidClear();
   [...hazards, ...projectiles, ...fx].forEach(h => scene.remove(h.m)); hazards.length = projectiles.length = fx.length = 0; flashPool.forEach(L => { L.intensity = 0; });
   clearNetMeshes();
   [...raceBoxes, ...arenaBoxes].forEach(b => { b.m.visible = true; b.respawn = 0; });
@@ -4547,7 +4572,7 @@ function resume() { if (state.startsWith('paused:')) state = state.slice(7); sho
 // leave the current game and clean the world up
 function quitGame(to) {
   state = 'title';
-  karts.forEach(k => scene.remove(k.m)); karts = []; meIdx = 0; ghostsClear();
+  karts.forEach(k => scene.remove(k.m)); karts = []; meIdx = 0; ghostsClear(); skidClear();
   [...hazards, ...projectiles, ...fx].forEach(h => scene.remove(h.m)); hazards.length = projectiles.length = fx.length = 0; flashPool.forEach(L => { L.intensity = 0; });
   clearNetMeshes();
   if (audio) audio.g.gain.value = 0;
