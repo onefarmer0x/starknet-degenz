@@ -544,7 +544,7 @@ html .maps-head b { font-size: 22px; }
     <button class="btn yellow play" id="btnPlay" type="button">RACE</button>
     <button class="btn openrooms" id="btnOpenRooms" type="button">👥 Play with friends <small id="openCount"></small></button>
     <div class="row2"><button class="btn openrooms" id="btnEvents" type="button">🏆 Tournaments <small id="evCount"></small></button><button class="btn openrooms" id="btnMW" type="button">⚔️ Meme Wars</button></div>
-    <div class="minirow"><button class="btn small" id="btnRecords" type="button" aria-expanded="false">📊 Records</button><button class="btn small" id="btnArsenal" type="button">🔫 Arsenal</button></div>
+    <div class="minirow"><button class="btn small" id="btnRecords" type="button" aria-expanded="false">📊 Records</button><button class="btn small" id="btnArsenal" type="button">🔫 Arsenal</button><button class="btn small" id="btnMWBoard" type="button" title="This week's Meme Wars standings">⚔️ Standings</button></div>
     <div class="recs" id="recs" hidden>
       <div class="world" id="xpBoard"><h4 style="display:flex;align-items:center;gap:8px">⭐ XP leaders <select class="xpsel" id="xpMap" aria-label="XP leaderboard map"></select></h4><div class="empty">Loading…</div></div>
       <div class="best" id="bestLine">No races yet. Go smash something.</div>
@@ -624,7 +624,7 @@ html .maps-head b { font-size: 22px; }
     <h2 class="t" id="mwTitle">⚔️ Meme Wars</h2>
     <p class="hint" id="mwWeek" style="text-align:left">Loading…</p>
     <div class="panel dark addbox" id="mwMe"></div>
-    <span class="lbl">This week's standings</span>
+    <span class="lbl" style="display:flex;align-items:center;justify-content:space-between;gap:8px">This week's standings <button class="btn small" id="btnMWRefresh" type="button">↻ Refresh</button></span>
     <div class="scanlist" id="mwBoard"></div>
     <span class="lbl">Past winners</span>
     <div class="scanlist" id="mwHist"></div>
@@ -4208,6 +4208,7 @@ function show(which) {
   // Meme Wars has its own share page (/memewars, with its own preview image): keep that in the address bar while it's open
   if (which === 'scrMW') { if (location.pathname !== '/memewars') history.replaceState(null, '', '/memewars'); }
   else if (location.pathname === '/memewars') history.replaceState(null, '', '/race');
+  if (which === 'scrTitle' && typeof mwLeader === 'function') setTimeout(mwLeader); // the Standings button shows this week's leader
 }
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function renderLobby() {
@@ -4496,7 +4497,7 @@ async function mwSubmit() {
   if (!ok) { logEvent('⚠️ Meme Wars: ' + (j.error || 'run not counted')); toast(j.error || 'Run not counted.'); return; }
   const medal = { author: '💎 AUTHOR', gold: '🥇 GOLD', silver: '🥈 SILVER', bronze: '🥉 BRONZE', finish: '🏁 FINISH' }[j.medal] || '';
   const msg = j.counted ? `⚔️ ${medal} · +${j.points} pts for your coin` : `⚔️ ${medal} · ${j.note || 'not counted'}`;
-  logEvent(msg); toast(msg);
+  logEvent(msg); toast(msg); mwLeader();
 }
 document.addEventListener('click', async e => {
   const pl = e.target.closest('[data-mwpledge]');
@@ -4505,6 +4506,13 @@ document.addEventListener('click', async e => {
   if (e.target.closest('#btnMWRace')) { initAudio(); mwRaceStart(); }
 });
 $('btnMW').addEventListener('click', () => { initAudio(); mwOpen(); });
+$('btnMWBoard').addEventListener('click', () => { initAudio(); mwOpen(); });
+$('btnMWRefresh').addEventListener('click', e => { const b = e.currentTarget; b.disabled = true; b.textContent = '↻ …'; mwOpen().finally(() => { b.disabled = false; b.textContent = '↻ Refresh'; }); });
+setInterval(() => { if (screenNow === 'scrMW' && !document.hidden) mwOpen(); }, 30000); // standings stay live while the screen is open
+// title-screen Standings button: this week's leading coin, refreshed whenever the title screen shows
+async function mwLeader() {
+  try { const j = await (await fetch('/api/memewars', { cache: 'no-store' })).json(); const top = j.coins?.[0]; $('btnMWBoard').textContent = top ? `⚔️ ${top.sym} leads · ${top.points}` : '⚔️ Standings'; } catch {}
+}
 window.addEventListener('degenz:auth', () => { if (screenNow === 'scrMW') mwOpen(); });
 async function scanCoins() {
   const box = $('scanList'); box.innerHTML = '<p class="status">Scanning Starknet…</p>';
