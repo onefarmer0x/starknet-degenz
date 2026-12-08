@@ -7,6 +7,8 @@ const RTOK = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOK
 const mem = globalThis.__gt || (globalThis.__gt = {});
 // only Starknet pool / token data, so this can't be used as an open proxy
 const OK = /^networks\/starknet-alpha\/(pools|tokens)\/0x[0-9a-fA-F]{1,64}(\/ohlcv\/(minute|hour|day))?(\?(aggregate=\d{1,3}|limit=\d{1,4}|currency=(usd|token)|&)*)?$/;
+// the game's "New coins" scanner (race.html): the newest Starknet pools with their base tokens, pages 1-3
+const NEW = /^networks\/starknet-alpha\/new_pools\?include=base_token&page=[1-3]$/;
 
 async function redis(...cmds) {
   if (!RURL) return cmds.map(([c, k, v]) => { if (c === 'GET') return mem[k] ?? null; if (c === 'SET') { mem[k] = v; return 'OK'; } return null; });
@@ -21,8 +23,8 @@ function send(res, code, body, age) {
 
 module.exports = async (req, res) => {
   const u = new URL(req.url, 'http://x').searchParams.get('u') || '';
-  if (!OK.test(u)) return send(res, 400, '{"error":"not allowed"}', 0);
-  const ttl = /\/ohlcv\/(minute|hour)/.test(u) ? 60 : /\/ohlcv\//.test(u) ? 120 : 30, key = 'gt:' + u;
+  if (!OK.test(u) && !NEW.test(u)) return send(res, 400, '{"error":"not allowed"}', 0);
+  const ttl = NEW.test(u) ? 120 : /\/ohlcv\/(minute|hour)/.test(u) ? 60 : /\/ohlcv\//.test(u) ? 120 : 30, key = 'gt:' + u;
   try {
     const [cached] = await redis(['GET', key]).catch(() => [null]);
     if (cached) { const c = JSON.parse(cached); if (Date.now() - c.at < ttl * 1000) return send(res, 200, c.body, ttl); }

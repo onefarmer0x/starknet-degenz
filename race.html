@@ -111,6 +111,9 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .addbox { display: grid; gap: 8px; padding: 12px; }
 .addrow { display: flex; gap: 8px; flex-wrap: wrap; }
 .addrow .input { flex: 1 1 260px; font: 500 15px var(--mono); }
+.scanlist { display: grid; gap: 6px; max-height: 300px; overflow-y: auto; }
+.scanrow { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(255,255,255,0.08); }
+.scanrow b { font: 800 15px var(--ui); } .scanrow small { display: block; font: 600 12px var(--ui); opacity: 0.8; }
 .addnote { margin: 0; font: 700 14px var(--ui); color: #eef3ff; }
 .addnote.err { color: #ffd6d6; }
 
@@ -566,6 +569,11 @@ html .maps-head b { font-size: 22px; }
       <span class="lbl">Add a Starknet memecoin</span>
       <div class="addrow"><input class="input" id="addAddr" placeholder="0x… token contract address" spellcheck="false" autocomplete="off"><button class="btn small yellow" id="btnAdd" type="button">Fetch avatar</button><button class="btn small" id="btnAddCancel" type="button">Cancel</button></div>
       <p class="addnote" id="addNote">We look the token up on DexScreener and GeckoTerminal and use its logo as your driver's head. Saved in this browser.</p>
+    </div>
+    <div class="panel dark addbox" id="scanbox" hidden>
+      <span class="lbl">🔍 New Starknet coins <b class="rv">newest trading pools, last 24 h</b></span>
+      <div class="scanlist" id="scanList"></div>
+      <p class="addnote">Just for fun: pick one to race as it. Brand-new tokens are often scams or tests; this is not a recommendation to buy anything. Free play only (ranked races use the roster drivers).</p>
     </div>
   </div>
 </section>
@@ -4365,7 +4373,8 @@ function renderGarage() {
   $('roster').innerHTML = allDrivers().map(d => `<button class="racer" type="button" data-id="${d.id}" aria-pressed="${d.id === cfg.driver}">
     ${d.custom ? `<span class="del" role="button" aria-label="Remove ${escapeHtml(d.name)}" data-del="${d.id}">✕</span>` : ''}
     <img src="${escapeHtml(d.img)}" alt=""><b>${escapeHtml(d.name)}</b><small>${escapeHtml(d.coin)}</small>${stat(d)}</button>`).join('')
-    + `<button class="racer add" type="button" id="btnAddCoin"><span class="ph">+</span><b>Add coin</b><small>Paste a Starknet token address</small></button>`;
+    + `<button class="racer add" type="button" id="btnAddCoin"><span class="ph">+</span><b>Add coin</b><small>Paste a Starknet token address</small></button>`
+    + `<button class="racer add" type="button" id="btnScanCoins"><span class="ph">🔍</span><b>New coins</b><small>Scan the newest Starknet tokens</small></button>`;
 }
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => show(state === 'title' ? (net ? 'scrRoom' : 'scrTitle') : 'scrPause')));
 $('trailSeg').addEventListener('click', e => { const b = e.target.closest('[data-trail]'); if (!b || b.disabled) return; cfg.trail = b.dataset.trail; saveCfg(); renderTrails(); });
@@ -4406,6 +4415,7 @@ $('roster').addEventListener('click', e => {
   const del = e.target.closest('[data-del]');
   if (del) { e.stopPropagation(); customs = customs.filter(c => c.id !== del.dataset.del); store.set('kart.coins', customs); if (cfg.driver === del.dataset.del) cfg.driver = 'degenz'; saveCfg(); renderGarage(); renderLobby(); return; }
   if (e.target.closest('#btnAddCoin')) { $('addbox').hidden = false; $('addAddr').focus(); return; }
+  if (e.target.closest('#btnScanCoins')) { $('scanbox').hidden = false; scanCoins(); $('scanbox').scrollIntoView({ block: 'nearest' }); return; }
   const b = e.target.closest('.racer'); if (!b) return;
   cfg.driver = b.dataset.id; saveCfg(); renderGarage(); renderLobby(); syncMeToRoom(); blip(900, 0.06);
 });
@@ -4416,6 +4426,30 @@ $('addAddr').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnAdd
 function setAddNote(msg, err) { const n = $('addNote'); n.textContent = msg || 'We look the token up on DexScreener and GeckoTerminal and use its logo as your driver\'s head. Saved in this browser.'; n.classList.toggle('err', !!err); }
 function normAddr(a) { const s = a.trim(); if (!/^0x[0-9a-fA-F]{1,64}$/.test(s)) return null; return '0x' + s.slice(2).toLowerCase().padStart(64, '0'); }
 const sameAddr = (a, b) => { try { return BigInt(a) === BigInt(b); } catch { return false; } };
+// New coins: the newest Starknet pools (GeckoTerminal via /api/gt), one row per token, with test / dead pools filtered
+// out: some 24 h trading by several wallets and a market value. Quote tokens (STRK, ETH, stables) are skipped.
+const SCAN_SKIP = /^(STRK|ETH|WETH|USDC|USDT|DAI|WBTC|LORDS|EKUBO|xSTRK|wstETH)$/i;
+$('scanList').addEventListener('click', e => { const b = e.target.closest('[data-scanaddr]'); if (!b) return; $('addbox').hidden = false; $('addAddr').value = b.dataset.scanaddr; $('btnAdd').click(); $('addbox').scrollIntoView({ block: 'nearest' }); });
+async function scanCoins() {
+  const box = $('scanList'); box.innerHTML = '<p class="status">Scanning Starknet…</p>';
+  const rows = new Map();
+  for (const page of [1, 2, 3]) {
+    let j; try { const r = await fetch(`/api/gt?u=${encodeURIComponent(`networks/starknet-alpha/new_pools?include=base_token&page=${page}`)}`); if (!r.ok) break; j = await r.json(); } catch { break; }
+    const tok = Object.fromEntries((j.included || []).map(x => [x.id, x.attributes]));
+    for (const p of j.data || []) {
+      const a = p.attributes, t = tok[p.relationships?.base_token?.data?.id]; if (!t?.address || SCAN_SKIP.test(t.symbol || '')) continue;
+      const tx = a.transactions?.h24 || {}, traders = tx.unique_traders ?? ((tx.buyers || 0) + (tx.sellers || 0)), vol = +a.volume_usd?.h24 || 0, mc = +(a.market_cap_usd || a.fdv_usd) || 0;
+      if (traders < 5 || vol < 50 || mc < 1000) continue;
+      const k = t.address.toLowerCase(), old = rows.get(k);
+      if (!old || vol > old.vol) rows.set(k, { addr: t.address, sym: t.symbol, name: t.name, vol, mc, traders, age: Date.now() - Date.parse(a.pool_created_at) });
+    }
+  }
+  const list = [...rows.values()].sort((x, y) => x.age - y.age).slice(0, 25);
+  const usd = n => n >= 1e6 ? '$' + (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? '$' + (n / 1e3).toFixed(1) + 'K' : '$' + Math.round(n);
+  const ago = ms => ms < 3.6e6 ? Math.max(1, Math.round(ms / 6e4)) + ' min' : ms < 8.64e7 ? Math.round(ms / 3.6e6) + ' h' : Math.round(ms / 8.64e7) + ' d';
+  box.innerHTML = list.length ? list.map(c => `<div class="scanrow"><div><b>${escapeHtml(String(c.sym || '?').slice(0, 14))}</b> <small>${escapeHtml(String(c.name || '').slice(0, 32))} · new ${ago(c.age)} ago · mcap ${usd(c.mc)} · 24h vol ${usd(c.vol)} · ${c.traders} traders</small></div><button class="btn small yellow" type="button" data-scanaddr="${escapeHtml(c.addr)}">Race as it</button></div>`).join('')
+    : '<p class="status">No new coins with real trading right now. Try again later.</p>';
+}
 async function lookupToken(addr) {
   try {
     const j = await (await fetch('https://api.dexscreener.com/latest/dex/tokens/' + addr)).json();
