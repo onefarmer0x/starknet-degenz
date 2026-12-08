@@ -1226,6 +1226,9 @@ const MAPS = [
   { id: 'halloween', world: 'race', name: 'Pumpkin Pass', icon: '🎃', theme: 'halloween', tag: 'SPOOKY', art: 'radial-gradient(circle at 70% 25%, #ffe9a8 0 9%, transparent 10%), linear-gradient(180deg, #1a0830 0 30%, #5a2a6a 30% 50%, #ff7a2a 50% 54%, #2e2240 54%)' },
   { id: 'chain', world: 'race', name: 'Block Runner', icon: '⛓️', theme: 'chain', tag: 'NEW', art: 'repeating-linear-gradient(90deg, transparent 0 22px, rgba(95,240,255,.45) 22px 24px), repeating-linear-gradient(0deg, transparent 0 22px, rgba(95,240,255,.45) 22px 24px), linear-gradient(180deg, #02030a 0 45%, #0a1440 45%)' },
   { id: 'quantum', world: 'race', name: 'Quantum Loop', icon: '⚛️', theme: 'quantum', tag: 'TUNNELS', art: 'radial-gradient(circle at 70% 38%, #7affea 0 6%, transparent 7%), radial-gradient(ellipse 38% 16% at 70% 38%, transparent 0 80%, #b28cff 82% 90%, transparent 92%), linear-gradient(180deg, #04021a 0 52%, #1c0b52 52% 64%, #0b4a5c 64%)' },
+  { id: 'frost', world: 'race', name: 'Frostbite Pass', icon: '🏔️', theme: 'snow', tag: 'HAIRPINS', art: 'linear-gradient(180deg, #7fb6e8 0 34%, #ffffff 34% 38%, #cfe3f2 38% 60%, #5a6a80 60% 70%, #ffffff 70%)' },
+  { id: 'canyon', world: 'race', name: 'Canyon Eight', icon: '🌵', theme: 'desert', tag: 'FIGURE 8', art: 'radial-gradient(circle at 78% 20%, #fff2b0 0 7%, transparent 8%), linear-gradient(180deg, #f6b26b 0 36%, #c2583a 36% 52%, #e8a868 52% 64%, #7a5a48 64% 72%, #e8a868 72%)' },
+  { id: 'moon', world: 'race', name: 'Moon Speedway', icon: '🌙', theme: 'moon', tag: 'FAST', art: 'radial-gradient(circle at 72% 26%, #7fc8ff 0 9%, transparent 10%), linear-gradient(180deg, #02030a 0 50%, #8a8a96 50% 62%, #3a3a46 62% 70%, #8a8a96 70%)' },
   { id: 'stack', world: 'arena', name: 'Sky Stack', icon: '🏢', theme: 'stack', tag: '3 FLOORS', mm: '#d8cfc4', art: 'linear-gradient(180deg, #3a4ab8 0 26%, #ff9a6a 26% 40%, #2bb8c4 40% 47%, #ff8a3d 47% 52%, #2a2a3a 52% 60%, #ff8a3d 60% 65%, #9a8f86 65%)' },
   { id: 'maze', world: 'arena', name: 'Rug Maze', icon: '🌀', theme: 'maze', tag: 'MAZE', mm: '#d9c7a0', art: 'linear-gradient(180deg, #8fd0ff 0 30%, transparent 30%), repeating-linear-gradient(90deg, #2f7a2c 0 9px, #d9c7a0 9px 30px), repeating-linear-gradient(0deg, #2f7a2c 0 9px, #d9c7a0 9px 30px)' },
   { id: 'degenz', world: 'arena', name: 'Degen Plaza', icon: '🐺', theme: 'degenz', tag: 'NEW', art: 'linear-gradient(160deg, #2b2350 0 30%, #a04ab0 30% 40%, #ff9a4a 40% 46%, #fff6e3 46%)' },
@@ -1583,6 +1586,94 @@ buildCircuit('quantum', [[0, 0], [120, -20], [220, 30], [245, 120], [175, 175], 
     for (let i = 0; i < N; i += Math.floor(N / 18)) lamp(ctx, i, ctx.turnAt(i) > 0 ? -1 : 1, (i / Math.floor(N / 18)) % 2 ? 0x7affea : 0xb28cff, i % 4 === 0);
     [['SUPERPOSITION', '#7affea', '#b28cff'], ['ENTANGLED', '#ff4fd8', '#7affea'], ['HEISENBERG ZONE', '#ffd23f', '#ff4fd8'], ['QUANTUM LEAP', '#7affea', '#ffd23f'], ['OBSERVE ME', '#b28cff', '#7affea']]
       .forEach(([t, fg, gc], n) => { const i = Math.floor((0.24 + n * 0.17) * N) % N; neonSign(ctx, i, ctx.turnAt(i) > 0 ? 1 : -1, t, fg, parseInt(gc.slice(1), 16)); });
+  },
+});
+
+// ---------- Frostbite Pass: switchbacks up a snowy mountain (hairpins, short straights) ----------
+const snowM = toon(0xffffff), iceM = toon(0xbfe6ff), pineM = toon(0x1f6b45), rockM = toon(0x6a7486);
+function snowPine(x, z, s) {
+  const t = new THREE.Group(); const tr = new THREE.Mesh(trunkG, trunkMat); tr.position.y = 2.5; t.add(tr);
+  for (const [y, r] of [[8, 6], [12.5, 4.6], [16.5, 3.2]]) { const c = outlined(new THREE.Mesh(new THREE.ConeGeometry(r, 7, 8), pineM), 1.06); c.position.y = y; t.add(c); const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.62, 2.6, 8), snowM); cap.position.y = y + 2.4; t.add(cap); }
+  t.scale.setScalar(s); t.position.set(x, 0, z); return shade(t, true, false);
+}
+buildCircuit('frost', [[0, 0], [120, 0], [200, 30], [220, 95], [160, 115], [60, 105], [15, 155], [60, 205], [170, 205], [225, 255], [195, 325], [90, 345], [-30, 345], [-110, 310], [-140, 240], [-85, 200], [-150, 150], [-210, 90], [-165, 20], [-85, -10]], {
+  groundMat: toon(0xffffff, { map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#eef6ff'; g.fillRect(0, 0, w, h); for (let i = 0; i < 260; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(150,190,230,0.18)' : 'rgba(255,255,255,0.9)'; g.fillRect(Math.random() * w, Math.random() * h, 3, 3); } }, [90, 90]) }),
+  roadMat: new THREE.MeshToonMaterial({ gradientMap: ramp, map: (() => { const t = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#56627a'; g.fillRect(0, 0, w, h); for (let i = 0; i < 1200; i++) { g.fillStyle = Math.random() < 0.4 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)'; g.fillRect(Math.random() * w, Math.random() * h, 3, 3); } g.fillStyle = 'rgba(255,255,255,0.7)'; g.fillRect(w / 2 - 3, 0, 6, h / 2); }); t.wrapT = THREE.RepeatWrapping; return t; })() }),
+  curbMat: new THREE.MeshToonMaterial({ gradientMap: ramp, map: (() => { const t = canvasTex(32, 64, (g) => { g.fillStyle = '#e3262f'; g.fillRect(0, 0, 32, 32); g.fillStyle = '#ffffff'; g.fillRect(0, 32, 32, 32); }); t.wrapT = THREE.RepeatWrapping; return t; })() }),
+  postMat: toon(0x2f4a6a), archText: '🏔️ FROSTBITE PASS 🏔️', archBg: '#ffffff', archFg: '#2f4a6a',
+  dress(ctx) {
+    scatter(ctx, 170, ROAD_W + 10, 640, (x, z, k) => ctx.group.add(snowPine(x, z, 0.8 + Math.random() * 0.9)));
+    scatter(ctx, 40, ROAD_W + 8, 520, (x, z) => { const r = outlined(new THREE.Mesh(new THREE.DodecahedronGeometry(3 + Math.random() * 5, 0), rockM), 1.05); r.position.set(x, 1, z); r.rotation.set(Math.random(), Math.random(), 0); const c = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), snowM); c.scale.set(r.geometry.parameters.radius * 0.9, 1.4, r.geometry.parameters.radius * 0.9); c.position.set(x, 2.5, z); ctx.group.add(r, c); });
+    // big snowy peaks behind the track
+    for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, R = 620 + (i % 3) * 60, h = 160 + (i % 4) * 70; const m = new THREE.Mesh(new THREE.ConeGeometry(130 + (i % 3) * 30, h, 6), rockM); m.position.set(Math.cos(a) * R, h / 2 - 5, 200 + Math.sin(a) * R); const cap = new THREE.Mesh(new THREE.ConeGeometry(55 + (i % 3) * 12, h * 0.42, 6), snowM); cap.position.set(m.position.x, h - h * 0.21 - 5, m.position.z); ctx.group.add(m, cap); }
+    // snow banks and chevron boards on the outside of every hairpin
+    const chevTex = canvasTex(128, 64, (g, w, h) => { g.fillStyle = '#ffd23f'; g.fillRect(0, 0, w, h); g.fillStyle = '#15111c'; for (let x = -32; x < w; x += 40) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 20, 0); g.lineTo(x + 40, h / 2); g.lineTo(x + 20, h); g.lineTo(x, h); g.lineTo(x + 20, h / 2); g.fill(); } });
+    for (let i = 0; i < N; i += 14) {
+      const tr = ctx.turnAt(i); if (Math.abs(tr) < 0.5) continue; const side = tr > 0 ? -1 : 1, p = ctx.at(i, side * (ROAD_W / 2 + 6));
+      const bank = new THREE.Mesh(new THREE.SphereGeometry(4, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), snowM); bank.scale.set(1.4, 0.7, 1.4); bank.position.copy(p); ctx.group.add(bank);
+      if (i % 42 === 0) { const b = new THREE.Mesh(new THREE.BoxGeometry(5, 2.4, 0.3), [toon(0x15111c), toon(0x15111c), toon(0x15111c), toon(0x15111c), new THREE.MeshBasicMaterial({ map: chevTex }), new THREE.MeshBasicMaterial({ map: chevTex })]); b.position.copy(ctx.at(i, side * (ROAD_W / 2 + 4), 2.6)); b.rotation.y = ctx.facing(i) + Math.PI / 2; ctx.group.add(b); }
+    }
+    // falling snow
+    const flakes = new THREE.BufferGeometry(), fp = []; for (let i = 0; i < 1600; i++) fp.push((Math.random() - 0.5) * 900, Math.random() * 160, 200 + (Math.random() - 0.5) * 900);
+    flakes.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3));
+    const snow = new THREE.Points(flakes, new THREE.PointsMaterial({ color: 0xffffff, size: 1.3, transparent: true, opacity: 0.9, depthWrite: false })); ctx.group.add(snow);
+    ctx.anim.push((t, dt) => { const a = flakes.attributes.position; for (let i = 1; i < a.array.length; i += 3) { a.array[i] -= dt * 14; if (a.array[i] < 0) a.array[i] += 160; } a.needsUpdate = true; });
+  },
+});
+
+// ---------- Canyon Eight: a figure of eight through a desert canyon (the track crosses itself) ----------
+const sandM = toon(0xe8b878), redRockM = toon(0xc2583a), cactusM = toon(0x3f8f4a);
+function cactus(x, z, s) {
+  const g = new THREE.Group(); const trunk = outlined(new THREE.Mesh(new THREE.CapsuleGeometry(1.2, 9, 4, 8), cactusM), 1.06); trunk.position.y = 5.5; g.add(trunk);
+  for (const sx of [-1, 1]) { const arm = outlined(new THREE.Mesh(new THREE.CapsuleGeometry(0.8, 3.2, 4, 8), cactusM), 1.08); arm.position.set(sx * 2.2, 6 + sx, 0); g.add(arm); const el = outlined(new THREE.Mesh(new THREE.CapsuleGeometry(0.8, 1.4, 4, 8), cactusM), 1.08); el.rotation.z = Math.PI / 2; el.position.set(sx * 1.4, 4.4 + sx, 0); g.add(el); }
+  g.scale.setScalar(s); g.position.set(x, 0, z); g.rotation.y = Math.random() * 6; return shade(g, true, false);
+}
+buildCircuit('canyon', [[-75, 150], [-145, 75], [-80, 0], [80, 0], [145, 75], [75, 150], [-75, 250], [-145, 325], [-80, 400], [80, 400], [145, 325], [75, 250]], {
+  groundMat: toon(0xffffff, { map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#e8b878'; g.fillRect(0, 0, w, h); for (let i = 0; i < 300; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(160,90,40,0.12)' : 'rgba(255,240,200,0.25)'; g.fillRect(Math.random() * w, Math.random() * h, 3, 2); } }, [90, 90]) }),
+  roadMat: new THREE.MeshToonMaterial({ gradientMap: ramp, map: (() => { const t = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#7a5a48'; g.fillRect(0, 0, w, h); for (let i = 0; i < 1200; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(255,210,160,0.1)' : 'rgba(0,0,0,0.12)'; g.fillRect(Math.random() * w, Math.random() * h, 3, 3); } }); t.wrapT = THREE.RepeatWrapping; return t; })() }),
+  curbMat: new THREE.MeshToonMaterial({ gradientMap: ramp, map: (() => { const t = canvasTex(32, 64, (g) => { g.fillStyle = '#ffd23f'; g.fillRect(0, 0, 32, 32); g.fillStyle = '#c2583a'; g.fillRect(0, 32, 32, 32); }); t.wrapT = THREE.RepeatWrapping; return t; })() }),
+  postMat: toon(0x7a3a28), archText: '🌵 CANYON EIGHT 🌵', archBg: '#c2583a', archFg: '#fff6e3',
+  dress(ctx) {
+    // the crossing: one patch of road on top so the two passes don't flicker through each other, plus warning boards
+    let best = 1e9, bi = 0, bj = 0;
+    for (let i = 0; i < N; i += 2) for (let j = i + N / 4; j < i + 3 * N / 4; j += 2) { const a = ctx.pts[i], b = ctx.pts[j % N], d = (a.x - b.x) ** 2 + (a.z - b.z) ** 2; if (d < best) { best = d; bi = i; bj = j % N; } }
+    const X = ctx.pts[bi].clone().add(ctx.pts[bj]).multiplyScalar(0.5);
+    const patchTex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#7a5a48'; g.fillRect(0, 0, w, h); g.strokeStyle = '#ffd23f'; g.lineWidth = 6; g.setLineDash([14, 10]); g.strokeRect(8, 8, w - 16, h - 16); g.beginPath(); g.moveTo(8, 8); g.lineTo(w - 8, h - 8); g.moveTo(w - 8, 8); g.lineTo(8, h - 8); g.stroke(); });
+    const patch = new THREE.Mesh(new THREE.CircleGeometry(ROAD_W * 0.95, 28), new THREE.MeshToonMaterial({ gradientMap: ramp, map: patchTex })); patch.rotation.x = -Math.PI / 2; patch.position.set(X.x, 0.1, X.z); patch.receiveShadow = true; ctx.group.add(patch);
+    const signTex = textTex(512, 128, '⚠ CROSSING ⚠', '#ffd23f', '#15111c');
+    for (const i of [bi, bj]) for (const d of [-60, 60]) { const k = (i + d + N) % N, b = new THREE.Mesh(new THREE.BoxGeometry(12, 3, 0.4), [toon(0x15111c), toon(0x15111c), toon(0x15111c), toon(0x15111c), new THREE.MeshBasicMaterial({ map: signTex }), new THREE.MeshBasicMaterial({ map: signTex })]); b.position.copy(ctx.at(k, ROAD_W / 2 + 8, 5)); b.rotation.y = ctx.facing(k); ctx.group.add(b); }
+    scatter(ctx, 70, ROAD_W + 10, 600, (x, z) => ctx.group.add(cactus(x, z, 0.8 + Math.random() * 0.7)));
+    scatter(ctx, 60, ROAD_W + 12, 560, (x, z) => { const r = outlined(new THREE.Mesh(new THREE.DodecahedronGeometry(3 + Math.random() * 6, 0), redRockM), 1.05); r.position.set(x, 1.5, z); r.rotation.set(Math.random(), Math.random(), 0); r.scale.y = 0.6; ctx.group.add(r); });
+    // mesas: flat-topped red rock towers ringing the canyon
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2 + 0.2, R = 420 + (i % 3) * 90, h = 60 + (i % 4) * 30, r = 50 + (i % 3) * 20; const m = outlined(new THREE.Mesh(new THREE.CylinderGeometry(r * 0.85, r, h, 9), redRockM), 1.02); m.position.set(Math.cos(a) * R, h / 2, 200 + Math.sin(a) * R); const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.86, r * 0.86, 3, 9), sandM); top.position.set(m.position.x, h, m.position.z); ctx.group.add(m, top); }
+    // tumbleweeds rolling across
+    const weeds = []; const weedM = toon(0xb08a50);
+    for (let i = 0; i < 6; i++) { const w = new THREE.Mesh(new THREE.IcosahedronGeometry(1.6, 0), weedM); w.position.set(-300 + i * 110, 1.6, 120 + i * 40); ctx.group.add(w); weeds.push(w); }
+    ctx.anim.push((t, dt) => weeds.forEach((w, i) => { w.position.x += dt * (8 + i); w.rotation.z -= dt * 4; if (w.position.x > 320) w.position.x = -320; }));
+  },
+});
+
+// ---------- Moon Speedway: long flat-out straights, one chicane, one hairpin, low-gravity scenery ----------
+const moonRockM = toon(0x9a9aa6), domeM = toon(0xdfe6f2);
+buildCircuit('moon', [[0, 0], [150, -10], [260, 10], [300, 90], [270, 170], [200, 190], [170, 230], [200, 280], [260, 320], [230, 390], [100, 400], [-60, 400], [-200, 380], [-250, 300], [-240, 150], [-230, 50], [-150, 0]], {
+  groundMat: toon(0xffffff, { map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#8a8a96'; g.fillRect(0, 0, w, h); for (let i = 0; i < 14; i++) { const x = Math.random() * w, y = Math.random() * h, r = 3 + Math.random() * 9; g.fillStyle = 'rgba(40,40,52,0.25)'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1.5; g.beginPath(); g.arc(x - 1, y - 1, r, 3.6, 5.6); g.stroke(); } }, [70, 70]) }),
+  roadMat: new THREE.MeshToonMaterial({ gradientMap: ramp, map: (() => { const t = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#3a3a46'; g.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.15)'; g.fillRect(Math.random() * w, Math.random() * h, 3, 3); } g.fillStyle = 'rgba(122,200,255,0.8)'; g.fillRect(4, 0, 5, h); g.fillRect(w - 9, 0, 5, h); }); t.wrapT = THREE.RepeatWrapping; return t; })() }),
+  curbMat: new THREE.MeshToonMaterial({ gradientMap: ramp, map: (() => { const t = canvasTex(32, 64, (g) => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 32, 32); g.fillStyle = '#2a6fd6'; g.fillRect(0, 32, 32, 32); }); t.wrapT = THREE.RepeatWrapping; return t; })() }),
+  edgeMat: neon(0x7ac8ff), postMat: toon(0xdfe6f2), archText: '🌙 MOON SPEEDWAY 🌙', archBg: '#0a0c18', archFg: '#7ac8ff', archGlow: 0x7ac8ff,
+  dress(ctx) {
+    // craters, boulders, habitat domes with lit windows, the Earth hanging in the sky
+    scatter(ctx, 45, ROAD_W + 14, 620, (x, z) => { const r = 6 + Math.random() * 16; const rim = new THREE.Mesh(new THREE.TorusGeometry(r, r * 0.18, 6, 22), moonRockM); rim.rotation.x = -Math.PI / 2; rim.scale.z = 0.5; rim.position.set(x, 0.4, z); const pit = new THREE.Mesh(new THREE.CircleGeometry(r, 22), toon(0x5a5a66)); pit.rotation.x = -Math.PI / 2; pit.position.set(x, 0.05, z); ctx.group.add(rim, pit); });
+    scatter(ctx, 50, ROAD_W + 8, 560, (x, z) => { const b = outlined(new THREE.Mesh(new THREE.DodecahedronGeometry(2 + Math.random() * 4, 0), moonRockM), 1.05); b.position.set(x, 1.2, z); b.rotation.set(Math.random(), Math.random(), 0); ctx.group.add(b); });
+    for (const [x, z, r] of [[80, 120, 22], [-120, 230, 28], [150, 300, 18], [-30, 470, 30], [330, 260, 20]]) {
+      if (ctx.distTo(x * 1.3, z * 1.3) < ROAD_W + r + 6) continue;
+      const d = outlined(new THREE.Mesh(new THREE.SphereGeometry(r, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), domeM), 1.03); d.position.set(x * 1.3, 0, z * 1.3); ctx.group.add(d);
+      for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2, w = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 0.4), neon(0xffe9a0)); w.position.set(x * 1.3 + Math.cos(a) * r * 0.86, r * 0.35, z * 1.3 + Math.sin(a) * r * 0.86); w.rotation.y = -a + Math.PI / 2; ctx.group.add(w); }
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 12, 6), domeM); ant.position.set(x * 1.3, r + 5, z * 1.3); ctx.group.add(ant);
+      const bl = glow(0xff3344, 8); bl.position.set(x * 1.3, r + 11, z * 1.3); ctx.group.add(bl); ctx.anim.push(t => { bl.material.opacity = Math.sin(t * 4 + x) > 0.3 ? 0.9 : 0.15; });
+    }
+    const earthTex = canvasTex(256, 256, (g, w, h) => { const gr = g.createRadialGradient(w * 0.4, h * 0.4, 10, w / 2, h / 2, w / 2); gr.addColorStop(0, '#7fc8ff'); gr.addColorStop(0.8, '#2a6fd6'); gr.addColorStop(1, 'rgba(42,111,214,0)'); g.fillStyle = gr; g.beginPath(); g.arc(w / 2, h / 2, w / 2, 0, 7); g.fill(); g.fillStyle = 'rgba(95,200,110,0.9)'; for (let i = 0; i < 7; i++) { g.beginPath(); g.ellipse(60 + Math.random() * 140, 60 + Math.random() * 140, 12 + Math.random() * 22, 8 + Math.random() * 14, Math.random() * 3, 0, 7); g.fill(); } });
+    const earth = new THREE.Sprite(new THREE.SpriteMaterial({ map: earthTex, fog: false, depthWrite: false })); earth.scale.set(150, 150, 1); earth.position.set(-500, 330, 750); ctx.group.add(earth);
+    for (let i = 40; i < N; i += 70) lamp(ctx, i, (i / 70 | 0) % 2 ? 1 : -1, 0x7ac8ff, false);
   },
 });
 
@@ -1978,6 +2069,9 @@ const THEMES = {
   halloween: { top: 0x140624, mid: 0x4a2260, bot: 0xff7a2a, glow: 0xffe9a8, sunDir: [0.3, 0.22, 0.7], sun: 0xffb27a, sunI: 1.25, hs: 0xb58ad8, hg: 0x3a2850, hi: 1.2, fog: 0x3a1c52, fn: 110, ff: 560, exp: 1.4, stars: true, mountains: true, sea: 0x1a0a2a, head: true },
   chain: { top: 0x010208, mid: 0x0a1440, bot: 0x3a0a5a, glow: 0x5ff0ff, sunDir: [0.2, 0.3, 0.8], sun: 0xa0d8ff, sunI: 1.0, hs: 0x6080ff, hg: 0x301848, hi: 1.1, fog: 0x050a25, fn: 200, ff: 760, exp: 1.25, stars: true, sea: 0x020410, head: true },
   quantum: { top: 0x04021a, mid: 0x1c0b52, bot: 0x0b4a5c, glow: 0x7affea, sunDir: [0.3, 0.3, 0.7], sun: 0xb8a8ff, sunI: 1.0, hs: 0x8a7aff, hg: 0x1a1040, hi: 1.15, fog: 0x0a0628, fn: 200, ff: 720, exp: 1.3, stars: true, sea: 0x05031a, head: true },
+  snow: { top: 0x5a9ae0, mid: 0xbfe0ff, bot: 0xffffff, glow: 0xfff4d8, sunDir: [0.4, 0.5, 0.35], sun: 0xfff6ea, sunI: 1.9, hs: 0xe8f4ff, hg: 0x9ab0c8, hi: 1.15, fog: 0xdcecff, fn: 220, ff: 700, exp: 1.08, clouds: 0xffffff, mountains: true, sea: 0x6a9ad0 },
+  desert: { top: 0x4a8ad8, mid: 0xf6c890, bot: 0xffe0a8, glow: 0xffe9a0, sunDir: [0.55, 0.45, 0.2], sun: 0xffe2b0, sunI: 2.2, hs: 0xffe8c8, hg: 0x8a5a3a, hi: 1.0, fog: 0xf2c89a, fn: 260, ff: 780, exp: 1.12, clouds: 0xfff0dc, mountains: true, sea: 0x3a8ac8 },
+  moon: { top: 0x000000, mid: 0x05060e, bot: 0x14182a, glow: 0xbfe4ff, sunDir: [0.5, 0.4, 0.4], sun: 0xf4f6ff, sunI: 2.0, hs: 0x8a9ac8, hg: 0x2a2a34, hi: 0.9, fog: 0x05060e, fn: 300, ff: 900, exp: 1.2, stars: true, sea: 0x05060e },
   stack: { top: 0x3a4ab8, mid: 0xff9a6a, bot: 0xffe0b0, glow: 0xffe0a0, sunDir: [-0.5, 0.3, 0.4], sun: 0xffd6aa, sunI: 1.9, hs: 0xffe6d6, hg: 0x5a4a6a, hi: 1.0, fog: 0xf0b48e, fn: 280, ff: 800, exp: 1.12, clouds: 0xffe2d2, mountains: true, sea: 0x3a6ab8 },
   maze: { top: 0x3d8be0, mid: 0xa8dcff, bot: 0xfff4dc, glow: 0xffe699, sunDir: [0.5, 0.6, -0.3], sun: 0xfff2dc, sunI: 2.0, hs: 0xe6f6ff, hg: 0x4a7a3a, hi: 1.05, fog: 0xcdeccf, fn: 260, ff: 760, exp: 1.12, clouds: 0xffffff, mountains: true, sea: 0x3aa8e8 },
   degenz: { top: 0x2b2350, mid: 0xb05ab8, bot: 0xffa860, glow: 0xffd8a0, sunDir: [0.5, 0.2, 0.3], sun: 0xffc890, sunI: 1.7, hs: 0xffc0e0, hg: 0x3a2a5a, hi: 0.95, fog: 0xc87aa8, fn: 280, ff: 780, exp: 1.15, clouds: 0xffd6ec, mountains: true, sea: 0x5a3a9a },
@@ -2073,12 +2167,22 @@ const KART = (() => {
   const wheelRing = new THREE.TorusGeometry(0.62, 0.13, 6, 14);
   const flame = new THREE.ConeGeometry(0.45, 1.8, 8); flame.rotateX(-Math.PI / 2); flame.translate(0, 0, -0.9);
   const blobTex = canvasTex(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 2, 32, 32, 31); r.addColorStop(0, 'rgba(0,0,0,0.55)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
-  return { tub, wheel, hub, pod, bumper, torso, arm, wheelRing, flame, blob: new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }) };
+  // detail parts: spoked rims, a white sidewall stripe, mirrors, tail lights
+  const rim = new THREE.CylinderGeometry(0.68, 0.68, 0.06, 18); rim.rotateZ(Math.PI / 2);
+  const spoke = new THREE.BoxGeometry(0.08, 0.16, 1.2);
+  const cap = new THREE.CylinderGeometry(0.24, 0.24, 0.14, 8); cap.rotateZ(Math.PI / 2);
+  const wall = new THREE.TorusGeometry(0.84, 0.06, 4, 24); wall.rotateY(Math.PI / 2);
+  const mirror = new THREE.BoxGeometry(0.7, 0.45, 0.18), stalk = new THREE.CylinderGeometry(0.06, 0.06, 0.9, 5);
+  const tail = new THREE.BoxGeometry(0.8, 0.35, 0.12);
+  return { tub, wheel, hub, pod, bumper, torso, arm, wheelRing, flame, rim, spoke, cap, wall, mirror, stalk, tail, blob: new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }) };
 })();
 // tyres get a chunky tread texture wrapped round the rubber
 const treadTex = canvasTex(256, 32, (g, w, h) => { g.fillStyle = '#24212b'; g.fillRect(0, 0, w, h); g.fillStyle = '#3a3542'; for (let x = 0; x < w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 8, 0); g.lineTo(x + 2, h); g.lineTo(x - 6, h); g.fill(); } });
 treadTex.wrapS = THREE.RepeatWrapping;
-const headlampM = new THREE.MeshBasicMaterial({ color: 0xfff6c8 });
+const headlampM = new THREE.MeshBasicMaterial({ color: 0xfff6c8 }), tailM = new THREE.MeshBasicMaterial({ color: 0xff3344 }), wallM = toon(0xfff6e3), mirrorM = new THREE.MeshBasicMaterial({ color: 0xbfe4ff });
+// number plate: the driver's name on a white plate (cached per name)
+const plateCache = new Map();
+const plateTex = name => { if (!plateCache.has(name)) plateCache.set(name, textTex(256, 64, name, '#fff6e3', '#15111c', 'Bangers, Impact, sans-serif', '#fff6e3')); return plateCache.get(name); };
 const tireM = toon(0xffffff, { map: treadTex }), metalM = toon(0xd9dde4), darkM = toon(0x3a3a46);
 const flameM = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
 // kart bodies: looks only (physics never reads them). Every player picks one in the Driver screen; bots get one per driver.
@@ -2105,7 +2209,14 @@ function buildKart(r, label, mine) {
   const wheels = [];
   for (const [x, z, front] of [[-2.55, 2.5, 1], [2.55, 2.5, 1], [-2.6, -2.25, 0], [2.6, -2.25, 0]]) {
     const w = outlined(new THREE.Mesh(KART.wheel, tireM), 1.07); w.position.set(x, 1.05, z); if (!front) w.scale.set(1.12, 1.12, 1.12);
-    const h = new THREE.Mesh(KART.hub, metalM); w.add(h); k.add(w); wheels.push(w);
+    const rimM = toon(r.accent);
+    for (const sx of [-1, 1]) {
+      const rm = new THREE.Mesh(KART.rim, rimM); rm.position.x = sx * 0.57; w.add(rm);
+      for (let i = 0; i < 3; i++) { const sp = new THREE.Mesh(KART.spoke, metalM); sp.position.x = sx * 0.61; sp.rotation.x = i / 3 * Math.PI; w.add(sp); }
+      const cp = new THREE.Mesh(KART.cap, darkM); cp.position.x = sx * 0.62; w.add(cp);
+      const wl = new THREE.Mesh(KART.wall, wallM); wl.position.x = sx * 0.56; w.add(wl);
+    }
+    k.add(w); wheels.push(w);
   }
   const exhausts = [], pipes = [];
   for (const sx of [-0.7, 0.7]) {
@@ -2132,6 +2243,10 @@ function buildKart(r, label, mine) {
   for (const sx of [-1.95, 1.95]) { const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 3.2, 10), metalM); pipe.rotation.x = Math.PI / 2; pipe.position.set(sx, 0.55, -1.2); k.add(pipe); }
   for (const sx of [-2.1, 2.1]) { const hl = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.25), headlampM); hl.position.set(sx, 0.95, 5.85); k.add(hl); }
   const nose = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 1.25), logoM); nose.position.set(0, 1.95, 3.55); nose.rotation.x = -0.75; k.add(nose);
+  // tail lights, side mirrors, a number plate with the driver's name on the back
+  for (const sx of [-1.7, 1.7]) { const tl = new THREE.Mesh(KART.tail, tailM); tl.position.set(sx, 1.45, -4.02); k.add(tl); }
+  for (const sx of [-1, 1]) { const st = new THREE.Mesh(KART.stalk, darkM); st.position.set(sx * 1.55, 2.75, 1.1); st.rotation.z = sx * -0.9; k.add(st); const mi = outlined(new THREE.Mesh(KART.mirror, accM), 1.12); mi.position.set(sx * 1.95, 3.05, 1.1); k.add(mi); const gl = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.32), mirrorM); gl.position.set(sx * 1.95, 3.05, 1.0); gl.rotation.y = Math.PI; k.add(gl); }
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshBasicMaterial({ map: plateTex(String(r.name || 'DEGENZ').slice(0, 10)) })); plate.position.set(0, 0.42, -4.0); plate.rotation.y = Math.PI; k.add(plate);
   // body styles: reshape the classic kart (bigger or smaller wheels, ride height, extra parts)
   const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, ol = 1.08) => { const m = ol ? outlined(new THREE.Mesh(geo, mat), ol) : new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); k.add(m); return m; };
   const wheelSize = (sc, wide) => wheels.forEach((w, i) => { const f = i < 2 ? sc : sc * 1.12; w.scale.setScalar(f); w.position.x *= wide; w.position.y = 1.05 * f; });
@@ -2786,7 +2901,7 @@ function simAttach(k, slot) {
   if (!SIM_MAPS?.[curMap]) return 'Ranked physics not loaded yet';
   const d = k.r; if (d.custom || !Object.hasOwn(KartSim.DRIVERS, d.id)) return 'Ranked races take roster drivers only, not custom coins';
   // ?ranked (local testing, nothing is paid or submitted): a random local seed stands in for the server's attempt
-  const att = window.__kartAttempt || (new URLSearchParams(location.search).has('ranked') ? { token: null, seed: (Math.random() * 2 ** 32) >>> 0 } : null); if (!att || !Number.isInteger(att.seed)) return 'No ranked attempt from the server';
+  const att = window.__kartAttempt || (new URLSearchParams(location.search).has('ranked') ? { token: null, seed: (Math.random() * 2 ** 32) >>> 0 } : null); if (!att || att.used || !Number.isInteger(att.seed)) return 'No fresh ranked attempt from the server';
   simMap = KartSim.loadMap(SIM_MAPS[curMap]);
   k.simK = KartSim.start(simMap, KartSim.driverStats({ id: d.id }), slot, att.seed);
   k.simLog = { v: 2, map: curMap, laps: LAPS, slot, driver: { id: d.id }, attempt: att.token ?? null, inputs: [] };

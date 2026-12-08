@@ -16,7 +16,7 @@ async function redis(...cmds) {
 }
 
 // board name = map key + laps (race maps) or minutes (arena maps); 'race' / 'arena' are Bonfire Bay / The Pit
-const KIND = { race: 'race', night: 'race', halloween: 'race', chain: 'race', quantum: 'race', arena: 'arena', degenz: 'arena', stack: 'arena', maze: 'arena' };
+const KIND = { race: 'race', night: 'race', halloween: 'race', chain: 'race', quantum: 'race', frost: 'race', canyon: 'race', moon: 'race', arena: 'arena', degenz: 'arena', stack: 'arena', maze: 'arena' };
 function parseBoard(b) {
   const m = /^([a-z]+)(\d{1,2})$/.exec(String(b || ''));
   if (!m || !KIND[m[1]]) return null;
@@ -71,7 +71,7 @@ function send(res, code, obj) {
 }
 
 // XP leaderboards: total XP ever earned per player, overall ('all') and per map. Added to after every match.
-const XP_MAPS = ['all', 'bonfire', 'pit', 'night', 'halloween', 'chain', 'degenz'];
+const XP_MAPS = ['all', 'bonfire', 'pit', 'night', 'halloween', 'chain', 'degenz', 'quantum', 'frost', 'canyon', 'moon'];
 async function xpTop(map) {
   if (!RURL) return Object.values(mem['xp:' + map] || {}).sort((a, b) => b.score - a.score).slice(0, 20);
   const key = 'kart:xp:' + map;

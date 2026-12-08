@@ -30,5 +30,23 @@
   "gold": 65900,
   "silver": 70290,
   "bronze": 78450
+ },
+ "frost": {
+  "author": 64383,
+  "gold": 67610,
+  "silver": 72110,
+  "bronze": 80480
+ },
+ "canyon": {
+  "author": 54483,
+  "gold": 57210,
+  "silver": 61030,
+  "bronze": 68110
+ },
+ "moon": {
+  "author": 66092,
+  "gold": 69400,
+  "silver": 74030,
+  "bronze": 82620
  }
 }
