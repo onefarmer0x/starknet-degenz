@@ -64,6 +64,10 @@ async function kv(...cmds) {
     if (c === 'INCR') { const v = (+m.get(k) || 0) + 1; m.set(k, String(v)); return v; }
     if (c === 'HSETNX') { const h = m.get(k) || new Map(); if (h.has(a[0])) return 0; h.set(a[0], a[1]); m.set(k, h); return 1; }
     if (c === 'HGETALL') { const h = m.get(k); return h instanceof Map ? [...h].flat() : []; }
+    if (c === 'LPUSH') { const l = m.get(k) || []; l.unshift(...a.reverse()); m.set(k, l); return l.length; }
+    if (c === 'LTRIM') { const l = m.get(k) || []; m.set(k, l.slice(+a[0], +a[1] + 1)); return 'OK'; }
+    if (c === 'LRANGE') return (m.get(k) || []).slice(+a[0], +a[1] === -1 ? undefined : +a[1] + 1);
+    if (c === 'ZCARD') return (m.get(k) || new Map()).size;
     if (c === 'PEXPIRE' || c === 'ZRANGE') return c === 'ZRANGE' ? [] : 1;
     return null;
   });
@@ -133,7 +137,7 @@ async function checkAttempt(tok, e, wallet) {
   if (!fresh) return { ok: false, reason: 'attempt already used' };
   return { ok: true, seed: seedOf(id, w, n) };
 }
-const CH = () => { const c = require('./_chain.js'); if (!c.__locked) { c.__locked = true; c.setRelayerLock?.(relayerLock); c.setSharedCache?.({ get: async k => (await kv(['GET', k]))[0], set: (k, v, ms) => kv(['SET', k, v, 'PX', String(ms)]) }); } return c; }; // onchain side, loaded only when used
+const CH = () => { const c = require('./_chain.js'); if (!c.__locked) { c.__locked = true; c.setRelayerLock?.(relayerLock); c.setSharedCache?.({ get: async k => (await kv(['GET', k]))[0], set: (k, v, ms) => kv(['SET', k, v, 'PX', String(ms)]) }); c.setLogger?.(klog); } return c; }; // onchain side, loaded only when used
 // every relayer tx goes through one global lock, so server instances never collide on the relayer's nonce
 async function relayerLock(fn) {
   const tok = crypto.randomBytes(8).toString('hex');
@@ -143,6 +147,21 @@ async function relayerLock(fn) {
     await new Promise(r => setTimeout(r, 500));
   }
   throw new Error('The relayer is busy, try again in a moment.');
+}
+// ---- audit log: every paid-tournament step as one JSON line in the Vercel logs ({"ev":"kart",...}) and in Redis: the
+// last 1000 steps (ev:klog) and each event's own timeline (ev:log:<id>, 30 days), served by ?ops=log. Only public
+// facts go in (wallets, amounts, tx hashes, times); URLs are cut to the host, keys never pass through here.
+// Levels: info, and "alarm" for anything where money did not move as the rules say (search the logs for "alarm").
+const scrub = v => typeof v === 'string' ? v.replace(/https?:\/\/([^/\s]+)\S*/g, '$1').slice(0, 300) : v;
+function klog(type, data = {}) {
+  const alarm = /alarm|mismatch|reverted|error/.test(type);
+  const row = { t: Date.now(), type, ...data };
+  const s = JSON.stringify(row, (k, v) => typeof v === 'bigint' ? String(v) : scrub(v));
+  (alarm ? console.error : console.log)('{"ev":"kart","level":"' + (alarm ? 'alarm' : 'info') + '",' + s.slice(1));
+  const cmds = [['LPUSH', 'ev:klog', s], ['LTRIM', 'ev:klog', '0', '999']];
+  if (row.id) cmds.push(['LPUSH', 'ev:log:' + row.id, s], ['LTRIM', 'ev:log:' + row.id, '0', '299'], ['EXPIRE', 'ev:log:' + row.id, String(30 * 86400)]);
+  if (alarm) cmds.push(['LPUSH', 'ev:kalarm', s], ['LTRIM', 'ev:kalarm', '0', '99']);
+  return kv(...cmds).catch(() => {});
 }
 const EXPIRY = 7 * 86400000; // the contract's settle window: after start + 7 days only refunds are possible
 // a paid entrant stays paid (the contract never un-joins), so a yes is cached; an RPC error is NOT a no
@@ -207,6 +226,7 @@ async function chainMin(e) {
     const fresh = await load(e.id) || e;
     fresh.chain.cancelTx = await CH().cancel(e.chain.id); fresh.chain.done = Date.now();
     fresh.cancelled = Date.now(); fresh.cancelReason = 'min'; fresh.registeredAtClose = info.players;
+    klog('cancel-min-players', { id: e.id, chainId: e.chain.id, players: info.players, min: e.minPlayers || 2, pool: info.pool, tx: fresh.chain.cancelTx });
     await save(fresh); await kv(['ZREM', 'ev:list', e.id]); // record the landed cancel before anything slower
     if (await pushRefunds(fresh)) await save(fresh);
     return fresh;
@@ -228,6 +248,7 @@ async function chainSettle(e) {
     const info = await CH().eventInfo(e.chain.id, { fresh: true });
     if (info.status === 'settled' || info.status === 'cancelled') {
       const fresh = await load(e.id) || e; fresh.chain.done = Date.now(); fresh.chain.recovered = info.status; delete fresh.chain.error;
+      klog('recovered-landed-tx', { id: e.id, chainId: e.chain.id, status: info.status, pendingTx: e.chain.pendingTx || null });
       if (info.status === 'cancelled') fresh.cancelled ||= Date.now();
       await save(fresh);
       if (info.status === 'cancelled' && await pushRefunds(fresh)) await save(fresh);
@@ -236,6 +257,7 @@ async function chainSettle(e) {
     if (expired) { // never settled in time: the contract now only refunds. v3 pushes them; on v2 players claim.
       if (Date.now() < e.at + EXPIRY + MIN) { await kv(['DEL', 'ev:chainlock:' + e.id]); return e; } // wait until it's really expired onchain
       const fresh = await load(e.id) || e; fresh.chain.done = Date.now(); fresh.chain.expired = true; fresh.cancelled ||= Date.now(); fresh.cancelReason ||= 'expired';
+      klog('expired-refunding', { id: e.id, chainId: e.chain.id, pool: info.pool, players: info.players });
       await save(fresh); if (await pushRefunds(fresh)) await save(fresh);
       return fresh;
     }
@@ -245,18 +267,23 @@ async function chainSettle(e) {
     const logs = keys.length ? ((await kv(['MGET', ...keys.map(k => 'ev:run:' + e.id + ':' + k)]))[0] || []).map(x => x || '') : [];
     const fresh = await load(e.id) || e; // pick up anything saved meanwhile
     if (ranking.length) {
+      klog('settle-decision', { id: e.id, chainId: e.chain.id, why: e.allIn ? 'every entrant reported' : 'report window closed', ranking, times, reports: Object.keys(e.reports || {}).length });
       const st = await CH().settle(e.chain.id, ranking, times, logs);
+      fresh.chain.audit = st.audit;
+      klog(!st.audit ? 'payout-sent' : st.audit.ok ? 'payout-verified' : 'payout-mismatch-alarm', { id: e.id, chainId: e.chain.id, tx: st.tx, ...st.audit });
       fresh.chain.settleTx = st.tx; fresh.chain.logsHash = st.logsHash; fresh.chain.times = times;
       fresh.chain.ranking = ranking; fresh.chain.done = Date.now(); if (CH().K) fresh.chain.mintPending = 1;
       await save(fresh); await kv(['DEL', 'ev:results']); // the payout is recorded first; the kart mint is a later sweep step
       return fresh;
     }
+    klog('cancel-no-finisher', { id: e.id, chainId: e.chain.id, reports: Object.keys(e.reports || {}).length });
     fresh.chain.cancelTx = await CH().cancel(e.chain.id); // nobody who paid finished: everyone gets their entry back
     fresh.chain.done = Date.now(); await save(fresh);
     if (await pushRefunds(fresh)) await save(fresh);
     return fresh;
   } catch (err) {
     e.chain.error = String(err.message || err).slice(0, 200);
+    klog('settle-error', { id: e.id, chainId: e.chain.id, err: e.chain.error, tx: err.txHash || null, pending: !!(err.txHash && !err.reverted) });
     if (err.txHash && !err.reverted) { e.chain.pendingTx = err.txHash; await save(e); return e; } // keep the lock (5 min): it may still land
     await kv(['DEL', 'ev:chainlock:' + e.id]); return e;
   }
@@ -266,7 +293,7 @@ async function chainMint(e) {
   if (!e.chain?.mintPending || !e.chain.ranking?.length || !onThisChain(e)) return e;
   const [lock] = await kv(['SET', 'ev:mintlock:' + e.id, '1', 'NX', 'EX', '300']); if (!lock) return e;
   const fresh = await load(e.id) || e;
-  try { fresh.chain.kart = await CH().mintKart(fresh.chain.ranking[0], e.id); delete fresh.chain.mintPending; delete fresh.chain.kartError; }
+  try { fresh.chain.kart = await CH().mintKart(fresh.chain.ranking[0], e.id); delete fresh.chain.mintPending; delete fresh.chain.kartError; klog('kart-minted', { id: e.id, to: fresh.chain.ranking[0], kart: fresh.chain.kart }); }
   catch (err) { fresh.chain.kartError = String(err.message || err).slice(0, 120); if (err.txHash || ++fresh.chain.mintPending > 3) delete fresh.chain.mintPending; else await kv(['DEL', 'ev:mintlock:' + e.id]); }
   await save(fresh); return fresh;
 }
@@ -275,7 +302,10 @@ async function chainMint(e) {
 // Returns true when it changed the record (the caller saves again). Always called after the cancel is saved.
 async function pushRefunds(e) {
   if (CH().V < 3) return false;
-  try { const txs = await CH().refundAll(e.chain.id); if (txs.length) e.chain.refundTxs = txs; } catch (err) { e.chain.refundError = String(err.message || err).slice(0, 160); }
+  try {
+    const txs = await CH().refundAll(e.chain.id); if (txs.length) e.chain.refundTxs = [...txs];
+    if (txs.audit) { e.chain.refundAudit = txs.audit; klog(txs.audit.ok ? 'refunds-verified' : 'refund-mismatch-alarm', { id: e.id, chainId: e.chain.id, txs: [...txs], ...txs.audit }); }
+  } catch (err) { e.chain.refundError = String(err.message || err).slice(0, 160); klog('refund-push-error', { id: e.id, chainId: e.chain.id, err: e.chain.refundError, note: 'players can still claim_refund under Mine' }); }
   return true;
 }
 // settlement sweep: every paid event past its start gets its minimum-players check and its payout (or cancel),
@@ -290,6 +320,42 @@ async function sweep(reason) {
     out.push({ id, done: !!e.chain?.done, cancelled: !!e.cancelled, error: e.chain?.error || null });
     if (e.chain?.error) console.log(JSON.stringify({ ev: 'kart-settle-error', id, reason, err: e.chain.error }));
   }
+  await kv(['SET', 'ev:lastsweep', JSON.stringify({ t: Date.now(), reason, due: (ids || []).length, handled: out.length })]);
+  if (out.length) klog('sweep', { reason, due: (ids || []).length, handled: out });
+  return out;
+}
+// ---- health: is everything that keeps money safe in place right now?
+// escrow: the contract's token balance must equal the sum of every event's pool (the contract lowers a pool on each
+// payout and refund). Events that ended with an empty pool are final and remembered, so only live ones are re-read.
+async function health() {
+  const C = CH(), out = { t: Date.now(), enabled: C.enabled, paidOpen: C.paidOpen, network: C.NET || null, version: C.V, token: C.TOKEN || null, symbol: C.SYMBOL, fees: C.FEES, maxFee: String(C.MAX_FEE ?? ''), maxPool: String(C.MAX_POOL ?? ''), nodes: C.nodeStatus?.() || [], checks: {} };
+  if (!C.enabled) return out;
+  try {
+    out.contract = await C.contractState();
+    let sum = 0n; const open = [];
+    for (let id = out.contract.eventCount; id >= 1; id--) {
+      const fk = 'ev:final:' + C.T + ':' + id; const [fin] = await kv(['GET', fk]); if (fin) continue;
+      const info = await C.eventInfo(id);
+      if (info.token && BigInt(info.token) !== BigInt(C.TOKEN)) continue;
+      sum += BigInt(info.pool);
+      if (info.pool === '0' && info.status !== 'open') await kv(['SET', fk, '1', 'EX', String(400 * 86400)]); else open.push({ chainId: id, status: info.status, pool: info.pool, players: info.players });
+    }
+    out.escrow = { balance: out.contract.escrowBalance, sumOfPools: String(sum), ok: BigInt(out.contract.escrowBalance) >= sum, live: open.slice(0, 50) };
+    const strk = BigInt(out.contract.relayerStrk);
+    out.checks = {
+      escrowCoversPools: out.escrow.ok,
+      signerMatchesContract: out.contract.signerMatches === true,
+      relayerIsOperator: out.contract.relayerIsOperator === true,
+      notPaused: out.contract.paused !== true,
+      capsMatch: out.contract.capsMatchServer === true || out.contract.capsMatchServer === undefined,
+      relayerGasOk: strk >= 5n * 10n ** 18n,
+    };
+  } catch (err) { out.error = String(err.message || err).slice(0, 200); }
+  const [last, q, alarms] = await kv(['GET', 'ev:lastsweep'], ['ZCARD', 'ev:chainpending'], ['LRANGE', 'ev:kalarm', '0', '9']);
+  out.lastSweep = last ? JSON.parse(last) : null; out.queue = q; out.recentAlarms = (alarms || []).map(x => JSON.parse(x));
+  out.ok = !out.error && Object.values(out.checks).every(Boolean) && out.recentAlarms.every(a => Date.now() - a.t > 86400000);
+  if (!out.escrow?.ok && out.escrow) klog('escrow-mismatch-alarm', { balance: out.escrow.balance, sumOfPools: out.escrow.sumOfPools });
+  await kv(['SET', 'ev:health', JSON.stringify(out), 'EX', '30']);
   return out;
 }
 // a paid ticket: proof for the room host that this wallet paid the entry (signed here, checked here)
@@ -437,6 +503,24 @@ module.exports = async (req, res) => {
         res.setHeader('cache-control', q.get('f') || q.get('v') ? 'public, max-age=86400, s-maxage=31536000, immutable' : 'public, max-age=60, s-maxage=300');
         return res.end(png);
       }
+      if (q.get('ops')) {
+        // public, read-only operations view: ?ops=health (config, contract roles, escrow check, relayer gas, queue,
+        // recent alarms), ?ops=log (last steps), ?ops=log&id=<event> (one event's timeline). Public facts only.
+        const what = q.get('ops');
+        if (what === 'log') {
+          const eid = q.get('id') && validId(String(q.get('id')).toUpperCase()) ? String(q.get('id')).toUpperCase() : null;
+          const [rows] = await kv(['LRANGE', eid ? 'ev:log:' + eid : 'ev:klog', '0', String(Math.min(500, +q.get('n') || 200) - 1)]);
+          res.setHeader('cache-control', 'no-store');
+          return send(res, 200, { id: eid, log: (rows || []).map(x => JSON.parse(x)) });
+        }
+        if (what === 'health') {
+          const [hit] = await kv(['GET', 'ev:health']); // 30 s: the escrow check reads every unsettled event
+          const fresh = q.get('fresh') && process.env.CRON_SECRET && req.headers.authorization === 'Bearer ' + process.env.CRON_SECRET; // only the operator forces a re-read
+          if (hit && !fresh) return send(res, 200, JSON.parse(hit));
+          return send(res, 200, await health());
+        }
+        return send(res, 400, { error: 'ops=health | log' });
+      }
       if (q.get('cron')) {
         const secret = process.env.CRON_SECRET; // Vercel sends it as a bearer token; without it the endpoint is closed
         if (!secret || req.headers.authorization !== 'Bearer ' + secret) return send(res, 401, { error: 'no' });
@@ -512,6 +596,7 @@ module.exports = async (req, res) => {
         try {
           const made = await CH().createEvent(fee, e.players, at, { title: e.title, map: e.map, mode: e.mode, length: e.mode === 'race' ? e.laps : e.mins, creator: who });
           e.chain = { network: CH().NET, contract: CH().T, token: CH().TOKEN, symbol: CH().SYMBOL, decimals: CH().DECIMALS, id: made.id, fee: fee.toString(), feeLabel: c.fee, tx: made.tx };
+          klog('event-created', { id: e.id, chainId: made.id, tx: made.tx, fee: fee.toString(), players: e.players, min: e.minPlayers || 2, start: e.at, creator: who });
           await kv(['SET', 'ev:chainmeta:' + CH().T + ':' + made.id, JSON.stringify({ id, title, at, map })], ['ZADD', 'ev:chainpending', String(at), id]);
         } catch (err) { return send(res, 502, { error: 'Could not create the paid event onchain: ' + String(err.message || err).slice(0, 160) }); }
       }
@@ -538,7 +623,7 @@ module.exports = async (req, res) => {
       return send(res, 200, await view(e));
     }
     // paid events: only a signed-in wallet that paid the entry may host the room, post the order or report
-    const paidWho = async () => { if (!e.chain) return null; if (!onThisChain(e)) return false; const who = await whoIs(req).catch(() => null); if (!who) return false; try { return (await joinedCached(e, who)) ? who : false; } catch { return RPC_DOWN; } };
+    const paidWho = async () => { if (!e.chain) return null; if (!onThisChain(e)) return false; const who = await whoIs(req).catch(() => null); if (!who) return false; try { return (await joinedCached(e, who)) ? who : false; } catch (err) { klog('paid-check-rpc-error', { id: e.id, wallet: who, err: String(err.message || err).slice(0, 120) }); return RPC_DOWN; } };
     if (b.attempt) {
       // a ranked attempt for this event: { token, seed }. Paid: entrants only. Free: anyone, still capped.
       if (st !== 'open') return send(res, 409, { error: 'Attempts open with the doors.', status: st });
@@ -550,6 +635,7 @@ module.exports = async (req, res) => {
       const w = who ? '0x' + BigInt(who).toString(16) : 'guest', capKey = 'ev:atn:' + id + ':' + (who ? w : 'ip:' + crypto.createHash('sha256').update(ip).digest('hex').slice(0, 16));
       const [n] = await kv(['INCR', capKey], ['EXPIRE', capKey, String(2 * 86400)]);
       if (n > ATTEMPTS) return send(res, 429, { error: `You've used all ${ATTEMPTS} attempts for this event.` });
+      if (e.chain) klog('attempt', { id, wallet: w, n });
       try { return send(res, 200, { ...issueAttempt(id, w), left: ATTEMPTS - n }); } catch (err) { return send(res, 503, { error: 'Ranked attempts are switched off here.' }); }
     }
     if (b.room) {
@@ -595,7 +681,7 @@ module.exports = async (req, res) => {
       if (e.chain) { wallet = await paidWho(); if (wallet === RPC_DOWN) return send(res, 503, RPC_MSG); if (!wallet) return send(res, 403, { error: 'Only paid entrants can report, from the wallet that paid.' }); }
       else if (e.resultsCode && String(b.code || '').toUpperCase() !== e.resultsCode) return send(res, 403, { error: 'not the event room' });
       const field = wallet ? repKey(wallet) : 's' + slot;
-      if (e.reports?.[field]) return send(res, 200, { ok: true, already: true });
+      if (e.reports?.[field]) { if (e.chain) klog('report-duplicate', { id, wallet }); return send(res, 200, { ok: true, already: true }); }
       // the run log (kart-sim.js inputs) is replayed here with the attempt's seed: its time replaces the one the
       // browser claims. Paid events count only replayed runs; a missing or rejected log is a DNF.
       let replay = null;
@@ -606,10 +692,11 @@ module.exports = async (req, res) => {
         } catch (err) { replay = { ok: false, reason: 'replay failed' }; }
         if (replay.ok && replay.finished) { b.finished = true; b.time = replay.timeMs / 1000; b.timeMs = replay.timeMs; } else { b.finished = false; b.time = 0; }
       }
-      if (e.chain && !(replay?.ok && replay.finished)) return send(res, 200, { ok: false, verified: false, reason: String(replay?.reason || 'not finished').slice(0, 60) });
+      if (e.chain && !(replay?.ok && replay.finished)) { klog('report-rejected', { id, wallet, reason: String(replay?.reason || 'not finished').slice(0, 60) }); return send(res, 200, { ok: false, verified: false, reason: String(replay?.reason || 'not finished').slice(0, 60) }); }
       if (e.chain && e.mode === 'race' && !e.minTime) { e.minTime = await fastestBelievable(e); await save(e); }
       const rep = { wallet, name: clean(b.name, 14).toUpperCase() || undefined, timeMs: b.timeMs || null, verified: replay ? !!(replay.ok && replay.finished) : null, replayReason: replay && !replay.ok ? String(replay.reason || '').slice(0, 60) : undefined, code: String(b.code || '').toUpperCase().slice(0, 5), finished: !!b.finished, time: Math.round(+b.time * 100) / 100 || 0, kills: e.chain ? 0 : int(b.kills, 0, 999, 0), at: now };
       const [won] = await kv(['HSETNX', 'ev:reps:' + id, field, JSON.stringify(rep)], ['PEXPIRE', 'ev:reps:' + id, ttl(e)]);
+      if (e.chain) klog(won ? 'report-verified' : 'report-duplicate', { id, wallet, timeMs: rep.timeMs });
       if (won && b.run && e.chain) await kv(['SET', 'ev:run:' + id + ':' + field, JSON.stringify(b.run), 'PX', String(KEEP + 30 * 86400000)]); // kept past the event: the onchain logs hash commits to it
       return send(res, 200, { ok: true, verified: rep.verified, reason: rep.replayReason });
     }

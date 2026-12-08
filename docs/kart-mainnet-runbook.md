@@ -30,25 +30,12 @@ money is yours: you run it from your own machine and wallet.
 2. Download the `degenz_kart-classes` artifact from that run **while signed in to GitHub** (don't take it from a
    mirror for mainnet). Unzip it into `contracts/degenz_kart/target/dev/`.
 
-## 2. Rehearse the v3 deploy on Sepolia
+## 2. No Sepolia rehearsal: verify on mainnet by simulation instead (your decision, 2026-12-08)
 
-v2 has no pause, caps or `refund_many`, so it is still what runs on Sepolia. Deploy v3 there first, with
-throwaway accounts:
-
-```powershell
-$env:DEPLOYER_ADDRESS="0x…"; $env:DEPLOYER_KEY="0x…"        # a Sepolia throwaway
-$env:KART_OWNER="0x…"; $env:KART_OPERATOR="0x…"             # different accounts
-$env:KART_SIGNER_PUBKEY="0x…"; $env:KART_MAX_FEE="10"; $env:KART_MAX_POOL="120"
-node tools/kart-mainnet-deploy.js check --network sepolia
-node tools/kart-mainnet-deploy.js deploy --network sepolia --yes
-```
-
-Use this script, not `tools/kart-sepolia.js deploy` or the README's older Sepolia steps: those pass the v2
-2-argument constructor and fail against a v3 build.
-
-Then, with `KART_TOURNAMENTS` (the new address) and `KART_CONTRACT_V=3` set in the terminal, run
-`node tools/kart-v3-checks.js` (caps, roles, pause) and `node tools/kart-rehearsal.js` (pay, race, settle, cancel with
-pushed refunds).
+Instead of a Sepolia v3 deploy, step 4b runs `tools/kart-mainnet-verify.js` against the real mainnet contract and the
+real $DEGENZ, as a simulation: create → a holder pays → cancel → refund, plus every cap and role. Nothing is sent,
+no keys are needed, it costs nothing. (Optional, only if you want it later: `kart-mainnet-deploy.js --network sepolia`
+plus `tools/kart-v3-checks.js` still work for a Sepolia v3 deploy.)
 
 ## 3. Keys and accounts for mainnet (all new, all yours)
 
@@ -80,6 +67,21 @@ node tools/kart-mainnet-deploy.js deploy --network mainnet --yes
 - It writes `tools/kart-mainnet-v3.json` and prints `KART_TOURNAMENTS`, `KART_CONTRACT_V=3` and `KART_FROM_BLOCK`.
 - **Kart NFTs (optional):** deploy `DegenzKarts` with `minter` = the relayer (the same flow as in
   `tools/kart-sepolia.js`). Leave `KART_KARTS` unset to skip NFTs.
+
+### 4b. Verify the deployed contract (simulation, before any real money)
+
+With the same terminal variables as the deploy (`KART_OWNER`, `KART_OPERATOR`, `KART_SIGNER_PUBKEY`, `KART_MAX_FEE`,
+`KART_MAX_POOL`, `KART_RPC`), plus the new address:
+
+```powershell
+$env:KART_TOURNAMENTS="0x…from the deploy"; node tools/kart-mainnet-verify.js --network mainnet
+```
+
+It must end with `ALL CHECKS PASSED`. It checks: the deployed code is the CI-tested build; owner, operator, signer
+and caps are what you set; a 50,000 $DEGENZ entry moves exactly 50,000 in, and a refund moves exactly 50,000 back
+(simulated with a large public $DEGENZ holder as the player); a second refund is refused; fees and pools above the
+caps are refused; the operator can't rotate the signer, raise caps or unpause; pause stops new events. Any `FAIL`:
+don't open paid events, send me the output.
 
 ### Caps
 
@@ -167,16 +169,38 @@ the header `Authorization: Bearer <CRON_SECRET>`.) Each call handles up to 2 due
 
 ## 6. First live event
 
-1. Create one 50K event with 2 of your own wallets. Pay, race, and check the payout on Voyager.
-2. Create one more and let it cancel (min players not met). Check that the refunds are pushed automatically.
-3. Then announce.
+1. Open `https://www.starknetdegenz.fun/api/events?ops=health`: `"ok": true` and every entry under `checks` true.
+2. Create one 50K event with 2 of your own wallets. Pay, race. After it settles, its timeline
+   (`/api/events?ops=log&id=<event id>`) must show `payout-verified`.
+3. Create one more and let it cancel (min players not met). Its timeline must show `refunds-verified`.
+4. Health again: `escrowCoversPools: true`. Then announce.
 
-## Watching it
+## Watching it (logging and money checks)
 
-- **Relayer gas:** check the relayer's STRK weekly (`node tools/kart-admin.js status`); top it up below ~5 STRK. Every
-  create, settle, cancel, refund push and kart mint costs it gas.
-- **Errors:** Vercel logs lines `{"ev":"kart-settle-error",…}` when a settle or cancel fails. Set a log alert on
-  `kart-settle-error` (Vercel → Logs) or check after each event.
+The server checks the money itself and says so:
+
+- **Every payout** is checked against the settle receipt: each winner got exactly their share (50/30/20, unfilled
+  shares and dust to 1st), the token really moved, and the pool is empty afterwards → `payout-verified`, or
+  `payout-mismatch-alarm`.
+- **Every pushed refund** is checked the same way: each player got exactly their fee back → `refunds-verified`, or
+  `refund-mismatch-alarm`.
+- **Escrow:** the contract's $DEGENZ balance must cover the sum of every event's pool (the contract lowers a pool
+  on each payout and refund). Checked by the health page → `escrowCoversPools`, and `escrow-mismatch-alarm` if not.
+
+Where to look:
+
+| What | Where |
+|---|---|
+| Overall state | `/api/events?ops=health` (cached 30 s): config, roles, pause, caps, signer match, escrow vs pools, relayer gas, sweep queue, last sweep, recent alarms, node cooldowns |
+| One event, step by step | `/api/events?ops=log&id=<event id>`: created, attempts, reports (verified, rejected, duplicate), settle decision with the signed ranking and times, every tx sent and confirmed, payout or refund audit, kart mint |
+| Everything recent | `/api/events?ops=log` (last 1000 steps) |
+| Vercel logs | lines start `{"ev":"kart"`; problems have `"level":"alarm"`. Alert on `"level":"alarm"` (Vercel → Logs) |
+
+Only public facts are logged (wallets, amounts, tx hashes, times); node URLs are cut to their host, and keys never
+reach the logger.
+
+- **Relayer gas:** `checks.relayerGasOk` turns false below 5 STRK. Every create, settle, cancel, refund push and kart
+  mint costs it gas.
 - **An event that was never settled:** after 7 days from its start the contract only refunds. The sweep then pushes
   the refunds itself (v3). If a push fails (one recipient's transfer reverts the whole `refund_many` batch), each
   player can still press *Claim* under "Mine" (`claim_refund`).

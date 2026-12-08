@@ -73,11 +73,12 @@ async function withRpc(fn) {
   const healthy = RPCS.filter(u => !(cool.get(u) > Date.now())), order = healthy.length ? healthy : RPCS;
   let last; for (const u of order) {
     try { return await fn(await provAt(u), u); }
-    catch (err) { last = err; if (!transient(err)) throw err; cool.set(u, Date.now() + 30000); console.log(JSON.stringify({ ev: 'kart-rpc-failover', node: u.replace(/\/[^/]*[0-9a-f]{16,}.*$/i, '/…'), err: errText(err) })); }
+    catch (err) { last = err; if (!transient(err)) throw err; cool.set(u, Date.now() + 30000); log('rpc-failover', { node: nodeName(u), err: errText(err) }); }
   }
   throw last || new Error('No RPC node configured (KART_RPC).');
 }
-const nodeStatus = () => RPCS.map(u => ({ node: u.replace(/\/[^/]*[0-9a-f]{16,}.*$/i, '/…'), coolingFor: Math.max(0, (cool.get(u) || 0) - Date.now()) }));
+const nodeName = u => { try { return new URL(u).host; } catch { return 'node'; } }; // host only: paths carry API keys
+const nodeStatus = () => RPCS.map(u => ({ node: nodeName(u), coolingFor: Math.max(0, (cool.get(u) || 0) - Date.now()) }));
 // the relayer sends through one healthy node (checked first) and is never resent elsewhere: a second send could
 // create a duplicate event. Waiting for the receipt may move between nodes.
 const relayerOn = async u => accts.get(u) || accts.set(u, new (await sn()).Account({ provider: await provAt(u), address: process.env.KART_RELAYER_ADDRESS, signer: process.env.KART_RELAYER_KEY })).get(u);
@@ -88,14 +89,21 @@ const view = (contract, entrypoint, calldata = []) => withRpc(async prov => (awa
 // sends never race for the same nonce. A tx that doesn't confirm within TX_WAIT throws with err.txHash set: it may
 // still land, so the caller records it and never sends a second one blindly (the next run reads the onchain status).
 let relayerLock = null; const setRelayerLock = fn => { relayerLock = fn; };
+// events.js installs its audit log here (Vercel logs + a timeline in Redis); a console line otherwise
+let logger = (type, data) => console.log(JSON.stringify({ ev: 'kart', type, ...data }, (k, v) => typeof v === 'bigint' ? String(v) : v));
+const setLogger = fn => { logger = fn; };
+const log = (type, data) => { try { logger(type, data); } catch {} };
 const TX_WAIT = 40000;
 async function send(calls) {
   const run = async () => {
     const node = await withRpc(async (prov, u) => { await prov.getBlockNumber(); return u; }); // a node that answers right now
+    const what = calls.map(c => c.entrypoint).join('+'), t0 = Date.now();
     const tx = await (await relayerOn(node)).execute(calls), h = tx.transaction_hash;
+    log('tx-sent', { what, tx: h, node: nodeName(node) });
     let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('tx sent, not confirmed yet: ' + h), { txHash: h })), TX_WAIT); });
     const rec = await Promise.race([withRpc(prov => prov.waitForTransaction(h, { retryInterval: 2000 })), late]).finally(() => clearTimeout(timer));
-    if (rec.execution_status && rec.execution_status !== 'SUCCEEDED') throw Object.assign(new Error('reverted: ' + (rec.revert_reason || '').slice(0, 200)), { txHash: h, reverted: true });
+    if (rec.execution_status && rec.execution_status !== 'SUCCEEDED') { log('tx-reverted-error', { what, tx: h, reason: String(rec.revert_reason || '').slice(0, 200) }); throw Object.assign(new Error('reverted: ' + (rec.revert_reason || '').slice(0, 200)), { txHash: h, reverted: true }); }
+    log('tx-confirmed', { what, tx: h, ms: Date.now() - t0, fee: String(rec.actual_fee?.amount ?? rec.actual_fee ?? '') });
     return { tx: h, rec };
   };
   return relayerLock ? relayerLock(run) : run();
@@ -153,7 +161,7 @@ async function createEvent(feeWei, maxPlayers, startMs, race) {
 async function eventInfo(id, { fresh = false } = {}) {
   const read = async () => { const v = await view(T, 'event', [id]);
     // EventInfo: token, fee.low, fee.high, max_players, start_time, players, pool.low, pool.high, status (enum index)
-    return { players: Number(v[5]), pool: String(v[6] + (v[7] << 128n)), status: ['none', 'open', 'settled', 'cancelled'][Number(v[8])] || 'none' }; };
+    return { token: hex(v[0]), fee: String(v[1] + (v[2] << 128n)), players: Number(v[5]), pool: String(v[6] + (v[7] << 128n)), status: ['none', 'open', 'settled', 'cancelled'][Number(v[8])] || 'none' }; };
   return fresh ? read() : cached('ev:' + id, 5000, read); // plain JSON: it goes to the shared cache
 }
 
@@ -164,8 +172,9 @@ async function settle(id, ranking, times, logs) {
   const { CallData } = await sn();
   const lh = logsHash(logs);
   const s = signResult(SIGNER, CHAINS[NET], T, id, ranking, times, lh);
-  const { tx } = await send([{ contractAddress: T, entrypoint: 'settle', calldata: CallData.compile([id, ranking.length, ...ranking, times.length, ...times, lh, s.r, s.s]) }]);
-  return { tx, logsHash: lh };
+  const before = await eventInfo(id, { fresh: true });
+  const { tx, rec } = await send([{ contractAddress: T, entrypoint: 'settle', calldata: CallData.compile([id, ranking.length, ...ranking, times.length, ...times, lh, s.r, s.s]) }]);
+  return { tx, logsHash: lh, audit: await auditPayout(id, ranking, BigInt(before.pool), rec) };
 }
 
 /** Every onchain event this wallet joined, newest first, read from the contract (nothing here expires):
@@ -253,8 +262,10 @@ async function cancel(id) { return (await send([{ contractAddress: T, entrypoint
  *  tokens only ever go to the players themselves). Batches of 20. Returns the tx hashes; [] on v2. */
 async function refundAll(id) {
   if (V < 3) return [];
-  const players = await entrants(id, { fresh: true }), txs = [];
-  for (let i = 0; i < players.length; i += 20) { const b = players.slice(i, i + 20); txs.push((await send([{ contractAddress: T, entrypoint: 'refund_many', calldata: [id, b.length, ...b] }])).tx); }
+  const players = await entrants(id, { fresh: true }), txs = [], recs = [];
+  const before = await eventInfo(id, { fresh: true });
+  for (let i = 0; i < players.length; i += 20) { const b = players.slice(i, i + 20); const sent = await send([{ contractAddress: T, entrypoint: 'refund_many', calldata: [id, b.length, ...b] }]); txs.push(sent.tx); recs.push(sent.rec); }
+  txs.audit = await auditRefunds(id, players, BigInt(before.fee), recs);
   return txs;
 }
 
@@ -273,4 +284,65 @@ const joinCalls = async (id, feeWei) => { const { CallData, cairo, num } = await
   { contract_address: T, entry_point: 'join', calldata: [num.toHex(id)] },
 ]; };
 
-module.exports = { setRelayerLock, setSharedCache, nodeStatus, enabled, paidOpen, V, SYMBOL, DECIMALS, FEES, MAX_FEE, MAX_POOL, units, refundAll, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };
+// ---- money audits: every payout and refund is checked against the receipt's own events and the contract afterwards.
+// ok:false means money did not move as the rules say: logged as an alarm, never silently.
+const sel = async name => BigInt((await sn()).hash.getSelectorFromName(name));
+const u256At = (d, i) => BigInt(d[i]) + (BigInt(d[i + 1] || 0) << 128n);
+/** what each place must get: 1st 50 / 2nd 30 / 3rd 20, unfilled shares and rounding dust to 1st (same maths as the contract) */
+function expectedShares(n, pool) {
+  const shares = [50n, 30n, 20n], places = Math.min(n, 3), out = [];
+  let others = 0n; for (let p = 1; p < places; p++) { const a = pool * shares[p] / 100n; out[p] = a; others += a; }
+  out[0] = pool - others; return out;
+}
+async function auditPayout(id, ranking, pool, rec) {
+  const [paidSel, xferSel] = [await sel('Paid'), await sel('Transfer')], want = expectedShares(ranking.length, pool), problems = [];
+  const evs = rec?.events || [];
+  const paid = evs.filter(e => BigInt(e.from_address) === BigInt(T) && BigInt(e.keys[0]) === paidSel).map(e => ({ wallet: BigInt(e.keys[2]), place: Number(BigInt(e.data[0])), amount: u256At(e.data, 1) }));
+  const xfers = evs.filter(e => BigInt(e.from_address) === BigInt(TOKEN) && BigInt(e.keys[0]) === xferSel && BigInt(e.keys[1] || 0) === BigInt(T)).map(e => ({ to: BigInt(e.keys[2]), amount: u256At(e.data, 0) }));
+  want.forEach((amt, i) => {
+    const p = paid.find(x => x.place === i + 1);
+    if (!p || p.wallet !== BigInt(ranking[i]) || p.amount !== amt) problems.push(`place ${i + 1}: expected ${amt} to ${ranking[i]}, event says ${p ? p.amount + ' to ' + hex(p.wallet) : 'nothing'}`);
+    if (amt > 0n && !xfers.some(x => x.to === BigInt(ranking[i]) && x.amount === amt)) problems.push(`place ${i + 1}: no token transfer of ${amt} to ${ranking[i]}`);
+  });
+  const total = paid.reduce((s, x) => s + x.amount, 0n);
+  if (total !== pool) problems.push(`paid ${total} of a ${pool} pool`);
+  let after = await eventInfo(id, { fresh: true }).catch(() => null);
+  if (after && (after.status !== 'settled' || after.pool !== '0')) { await new Promise(r => setTimeout(r, 4000)); after = await eventInfo(id, { fresh: true }).catch(() => after); } // a node a block behind
+  if (after && (after.status !== 'settled' || after.pool !== '0')) problems.push(`after settle: status ${after.status}, pool ${after.pool}`);
+  return { ok: problems.length === 0, pool: String(pool), paid: paid.map(x => ({ place: x.place, wallet: hex(x.wallet), amount: String(x.amount) })), problems };
+}
+async function auditRefunds(id, players, fee, recs) {
+  const [refSel, xferSel] = [await sel('Refunded'), await sel('Transfer')], problems = [], got = new Map();
+  for (const rec of recs) for (const e of rec?.events || []) {
+    if (BigInt(e.from_address) === BigInt(T) && BigInt(e.keys[0]) === refSel) got.set(BigInt(e.keys[2]), (got.get(BigInt(e.keys[2])) || 0n) + u256At(e.data, 0));
+  }
+  const left = [];
+  for (const w of players) {
+    if (got.has(BigInt(w))) { if (got.get(BigInt(w)) !== fee) problems.push(`${w} got ${got.get(BigInt(w))}, fee was ${fee}`); continue; }
+    const done = (await view(T, 'has_refunded', [id, w]).catch(() => [0n]))[0] === 1n; // refunded earlier (claimed by hand)
+    if (!done) left.push(w);
+  }
+  if (left.length) problems.push(`not refunded: ${left.join(', ')}`);
+  let after = await eventInfo(id, { fresh: true }).catch(() => null);
+  if (after && after.pool !== '0') { await new Promise(r => setTimeout(r, 4000)); after = await eventInfo(id, { fresh: true }).catch(() => after); }
+  if (after && after.pool !== '0') problems.push(`pool after refunds: ${after.pool}`);
+  return { ok: problems.length === 0, refunded: got.size, players: players.length, fee: String(fee), problems };
+}
+/** the contract's own state for the health check: roles, pause, caps, signer, escrow balance, relayer gas */
+async function contractState() {
+  const { ec } = await sn(), out = { contract: T, version: V, network: NET };
+  const one = async (fn, cd = []) => (await view(T, fn, cd))[0];
+  out.owner = hex(await one('owner')); out.eventCount = Number(await one('event_count'));
+  out.signerMatches = SIGNER ? BigInt(await one('result_signer')) === BigInt(ec.starkCurve.getStarkKey(SIGNER)) : null;
+  if (V >= 3) {
+    out.operator = hex(await one('operator')); out.paused = (await one('is_paused')) === 1n;
+    out.relayerIsOperator = BigInt(out.operator) === BigInt(process.env.KART_RELAYER_ADDRESS || 0);
+    const cap = await view(T, 'token_cap', [TOKEN]); out.cap = { maxFee: String(u256At(cap, 0)), maxPool: String(u256At(cap, 2)) };
+    out.capsMatchServer = BigInt(out.cap.maxFee) >= MAX_FEE && BigInt(out.cap.maxPool) >= MAX_POOL ? true : 'server caps are above the contract caps: creates would fail';
+  } else out.relayerIsOperator = BigInt(out.owner) === BigInt(process.env.KART_RELAYER_ADDRESS || 0);
+  out.escrowBalance = String(u256At(await view(TOKEN, 'balance_of', [T]), 0));
+  out.relayerStrk = String(u256At(await view(STRK, 'balance_of', [process.env.KART_RELAYER_ADDRESS]), 0));
+  return out;
+}
+
+module.exports = { setRelayerLock, setLogger, contractState, expectedShares, auditPayout, auditRefunds, setSharedCache, nodeStatus, enabled, paidOpen, V, SYMBOL, DECIMALS, FEES, MAX_FEE, MAX_POOL, units, refundAll, NET, T, K, TOKEN, EXPLORER, createEvent, eventInfo, hasJoined, settle, cancel, mintKart, joinCalls, myEvents, results, entrants, refundCall, hex };

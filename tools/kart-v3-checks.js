@@ -11,7 +11,9 @@ const ROOT = path.join(__dirname, '..');
 for (const line of fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split(/\r?\n/)) { const m = line.match(/^\s*(KART_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2]; }
 const E = process.env;
 if (E.KART_NETWORK !== 'sepolia') { console.error('Sepolia only (KART_NETWORK=sepolia).'); process.exit(1); }
-const { RpcProvider, Account, CallData, cairo, byteArray, shortString } = require('./sn/node_modules/starknet');
+const { RpcProvider, Account, CallData, cairo } = require('./sn/node_modules/starknet');
+const ss = t => '0x' + Buffer.from(String(t)).toString('hex'); // Cairo short string (felt)
+const byteArr = str => { const b = Buffer.from(String(str)), w = []; let i = 0; for (; i + 31 <= b.length; i += 31) w.push('0x' + b.subarray(i, i + 31).toString('hex')); const r = b.subarray(i); return [String(w.length), ...w, r.length ? '0x' + r.toString('hex') : '0x0', String(r.length)]; };
 const provider = new RpcProvider({ nodeUrl: (E.KART_RPC || '').split(',')[0].trim() || 'https://starknet-sepolia-rpc.publicnode.com' });
 const acct = w => new Account({ provider, address: E[`KART_${w}_ADDRESS`], signer: E[`KART_${w}_KEY`] });
 const OP = acct('RELAYER'), OWNER = acct('PLAYER2'), T = E.KART_TOURNAMENTS;
@@ -22,10 +24,10 @@ let fails = 0; const check = (c, l) => { console.log(`  ${c ? 'ok  ' : 'FAIL'} $
 const view = async (fn, cd = []) => (await provider.callContract({ contractAddress: T, entrypoint: fn, calldata: cd })).map(BigInt);
 const u256 = (r, i = 0) => r[i] + (r[i + 1] << 128n);
 const call = (entrypoint, calldata = []) => ({ contractAddress: T, entrypoint, calldata });
-const createCall = (token, fee, players, startS) => call('create_event', [...CallData.compile([token, cairo.uint256(fee), players, startS]), ...CallData.compile([byteArray.byteArrayFromString('v3 check')]), shortString.encodeShortString('night'), '0', '1', OP.address]);
+const createCall = (token, fee, players, startS) => call('create_event', [...CallData.compile([token, cairo.uint256(fee), players, startS]), ...byteArr('v3 check'), ss('night'), '0', '1', OP.address]);
 async function reverts(who, calls, reason, label) {
   try { await who.estimateInvokeFee(calls); check(false, `${label}: went through (should fail with '${reason}')`); }
-  catch (e) { const m = String(e.message || e); check(m.includes(reason) || m.includes(shortString.encodeShortString(reason).slice(2)), `${label}: refused ('${reason}')`); }
+  catch (e) { const m = String(e.message || e); check(m.includes(reason) || m.includes(ss(reason).slice(2)), `${label}: refused ('${reason}')`); }
 }
 async function send(who, calls, label) { const r = await who.execute(calls); await provider.waitForTransaction(r.transaction_hash); console.log(`  sent ${label}  ${VOY}${r.transaction_hash}`); return r.transaction_hash; }
 

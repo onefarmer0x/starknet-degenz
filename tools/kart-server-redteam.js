@@ -16,7 +16,8 @@ require.cache[chainFile] = { id: chainFile, filename: chainFile, loaded: true, e
   units: x => { const m = String(x).match(/^(\d+)(?:\.(\d+))?$/); return m ? BigInt(m[1]) * 10n ** 18n + BigInt(((m[2] || '') + '0'.repeat(18)).slice(0, 18)) : null; },
   refundAll: async id => { refunded.push(id); return ['0xrefund'] },
   createEvent: async () => ({ id: nextChain++, tx: '0xtx' }),
-  eventInfo: async id => ({ players: (paid.get(id) || new Set()).size, status: statusOv.get(id) || 'open' }),
+  eventInfo: async id => ({ token: '0x5', players: (paid.get(id) || new Set()).size, pool: statusOv.get(id) ? '0' : String(BigInt((paid.get(id) || new Set()).size) * 10n ** 18n), status: statusOv.get(id) || 'open' }),
+  nodeStatus: () => [{ node: 'fake', coolingFor: 0 }],
   hasJoined: async (id, w) => (paid.get(id) || new Set()).has(BigInt(w)),
   entrants: async id => [...(paid.get(id) || [])].map(x => '0x' + x.toString(16)),
   joinCalls: async () => [], myEvents: async () => [], results: async () => [], refundCall: () => null,
@@ -348,6 +349,33 @@ function drive(mapId, laps, seed, token, slot = 0) {
     const s0 = settled.length, realNow = Date.now; Date.now = () => r.j.at + 7 * 86400000 + 120000;
     const v = await call('GET', '/api/events?id=' + r.j.id); Date.now = realNow;
     check('past the contract’s 7-day window: no settle, refunds pushed (refund_many)', settled.length === s0 && refunded.includes(xc) && !cancelled.includes(xc) && v.j?.status === 'cancelled', v.j?.status);
+  }
+
+  // ---- audit log and health (money checks)
+  {
+    const r = await post('host', { create: { at: soon, title: 'Logged', map: 'night', laps: 1, fee: '1', players: 4 } });
+    const gid = r.j.id, gc = r.j.chain.id; paid.set(gc, new Set([BigInt(W.bob), BigInt(W.eve)]));
+    const b = await post('bob', { attempt: gid }), e = await post('eve', { attempt: gid });
+    await post('bob', { report: gid, slot: 1, run: drive('night', 1, b.j.seed, b.j.token, 1) });
+    await post('eve', { report: gid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });
+    await post('eve', { report: gid, slot: 2, run: drive('night', 1, e.j.seed, e.j.token, 2) });
+    const realNow = Date.now; Date.now = () => r.j.at + 61000; await call('GET', '/api/events?id=' + gid); Date.now = realNow;
+    const lg = await call('GET', '/api/events?ops=log&id=' + gid), types = (lg.j?.log || []).map(x => x.type);
+    check('audit timeline of one event: created, attempts, verified reports, duplicate, settle decision, payout', ['event-created', 'attempt', 'report-verified', 'report-duplicate', 'settle-decision', 'payout-sent'].every(t => types.includes(t)), types.join(','));
+    const dec = lg.j.log.find(x => x.type === 'settle-decision');
+    check('the settle decision logs the ranking and times it signed', dec?.ranking?.length === 2 && dec.times?.length === 2, JSON.stringify(dec).slice(0, 120));
+    CHF.contractState = async () => ({ eventCount: nextChain - 1, escrowBalance: '0', relayerStrk: String(10n ** 20n), signerMatches: true, relayerIsOperator: true, paused: false, capsMatchServer: true });
+    const h1 = await call('GET', '/api/events?ops=health&fresh=1', { headers: { authorization: 'Bearer cron-test-secret' } });
+    check('health: escrow below the sum of open pools is caught (ok false)', h1.j?.checks?.escrowCoversPools === false && h1.j.ok === false, JSON.stringify(h1.j?.escrow).slice(0, 100));
+    const al = await call('GET', '/api/events?ops=log');
+    check('… and logged as an alarm', (al.j?.log || []).some(x => x.type === 'escrow-mismatch-alarm'));
+    CHF.contractState = async () => ({ eventCount: nextChain - 1, escrowBalance: String(10n ** 30n), relayerStrk: String(10n ** 20n), signerMatches: true, relayerIsOperator: true, paused: false, capsMatchServer: true });
+    const h2 = await call('GET', '/api/events?ops=health&fresh=1', { headers: { authorization: 'Bearer cron-test-secret' } });
+    check('health: escrow covering every pool passes', h2.j?.checks?.escrowCoversPools === true && h2.j.escrow.sumOfPools !== '0', JSON.stringify(h2.j?.checks));
+    const h3 = await call('GET', '/api/events?ops=health&fresh=1');
+    check('health: a stranger cannot force a fresh chain read (gets the 30 s cached copy)', h3.j?.t === h2.j?.t);
+    const leak = JSON.stringify([h2.j, al.j]);
+    check('health and log expose no secrets (no keys, no node URLs)', !/redteam-test-key|cron-test-secret|https?:\/\//.test(leak.replace(/https:\/\/x\//g, '')));
   }
 
   // ---- free events still work end to end

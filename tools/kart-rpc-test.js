@@ -3,8 +3,8 @@
 // Node A always answers 429 (rate limited), node B answers normally, node C counts what reaches it.
 const http = require('http');
 const hits = { A: 0, B: 0, C: 0 }, calls = { B: [] };
-let bMode = 'ok';
-const ev = (status = 1) => ['0x5', '0x2386f26fc10000', '0x0', '0x4', '0x6a000000', '0x2', '0x470de4df820000', '0x0', '0x' + status.toString(16), '0x6e69676874', '0x0', '0x1', '0xa11ce'];
+let bMode = 'ok', evStatus = 1, evPool = '0x470de4df820000';
+const ev = () => ['0x5', '0x2386f26fc10000', '0x0', '0x4', '0x6a000000', '0x2', evPool, '0x0', '0x' + evStatus.toString(16), '0x6e69676874', '0x0', '0x1', '0xa11ce'];
 function node(name, handler) {
   const s = http.createServer((req, res) => { let b = ''; req.on('data', d => b += d); req.on('end', () => { hits[name]++; const j = JSON.parse(b); const out = handler(j); res.writeHead(out.http || 200, { 'content-type': 'application/json' }); res.end(JSON.stringify(out.http ? { error: 'Too Many Requests' } : { jsonrpc: '2.0', id: j.id, ...out })); }); });
   return new Promise(ok => s.listen(0, '127.0.0.1', () => ok({ s, url: `http://127.0.0.1:${s.address().port}` })));
@@ -53,7 +53,34 @@ let fails = 0; const check = (name, ok, extra = '') => { console.log((ok ? 'PASS
   check('a contract revert is a real answer: thrown, never retried on another node', !!threw && hits.C === c0, String(threw?.message).slice(0, 60));
   bMode = 'ok';
 
-  check('node status hides nothing secret and shows A cooling down', JSON.stringify(two.nodeStatus()).includes('coolingFor'));
+  check('node status shows hosts only and A cooling down', JSON.stringify(two.nodeStatus()).includes('coolingFor') && !JSON.stringify(two.nodeStatus()).includes('http'));
+
+  // ---- money audits: the receipt's own events checked against the payout rules
+  const { hash } = await import('starknet11'); const S = n => hash.getSelectorFromName(n);
+  const TOK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d', W3 = ['0xa1', '0xa2', '0xa3'];
+  const pool = 3n * 10n ** 16n + 1n, sh = two.expectedShares(3, pool);
+  check('shares: 50/30/20, rounding dust to 1st', sh[1] === pool * 30n / 100n && sh[2] === pool * 20n / 100n && sh[0] + sh[1] + sh[2] === pool && sh[0] > pool / 2n);
+  const s2 = two.expectedShares(2, 100n), s1 = two.expectedShares(1, 100n), s5 = two.expectedShares(5, 100n);
+  check('shares: 2 finishers 70/30, 1 finisher 100%, 5 finishers still 50/30/20', s2.join() === '70,30' && s1.join() === '100' && s5.join() === '50,30,20');
+  const rec = (amounts, who = W3) => ({ events: amounts.flatMap((a, i) => [
+    { from_address: '0x7', keys: [S('Paid'), '0x3', who[i]], data: [String(i + 1), '0x' + a.toString(16), '0x0'] },
+    { from_address: TOK, keys: [S('Transfer'), '0x7', who[i]], data: ['0x' + a.toString(16), '0x0'] }]) });
+  evStatus = 2; evPool = '0x0';
+  const good = await two.auditPayout(3, W3, pool, rec(sh));
+  check('payout audit: a correct receipt passes', good.ok, JSON.stringify(good.problems));
+  const bad = await two.auditPayout(3, W3, pool, rec([sh[0] - 5n, sh[1] + 5n, sh[2]]));
+  check('payout audit: 5 wei moved between places is an alarm', !bad.ok, bad.problems[0]);
+  const swapped = await two.auditPayout(3, W3, pool, rec(sh, ['0xa2', '0xa1', '0xa3']));
+  check('payout audit: right amounts to the wrong wallets is an alarm', !swapped.ok, swapped.problems[0]);
+  evPool = '0x5';
+  const left = await two.auditPayout(3, W3, pool, rec(sh));
+  check('payout audit: a pool not emptied after the settle is an alarm', !left.ok, left.problems.at(-1));
+  evPool = '0x0';
+  const fee = 10n ** 16n, rrec = { events: ['0xa1', '0xa2'].map(w => ({ from_address: '0x7', keys: [S('Refunded'), '0x3', w], data: ['0x' + fee.toString(16), '0x0'] })) };
+  const rg = await two.auditRefunds(3, ['0xa1', '0xa2'], fee, [rrec]);
+  check('refund audit: every player got exactly their fee back', rg.ok && rg.refunded === 2, JSON.stringify(rg.problems));
+  const rm = await two.auditRefunds(3, W3, fee, [rrec]);
+  check('refund audit: a player left without a refund is an alarm', !rm.ok && /0xa3/.test(rm.problems.join()), rm.problems[0]);
   console.log(fails ? `\n${fails} FAILED` : '\nall RPC checks passed');
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
